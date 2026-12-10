@@ -125,6 +125,9 @@ $ClientDefaults = @{
 }
 if (-not $ClientUrl) { $ClientUrl = $ClientDefaults[$Client] }
 $ClientUrl = $ClientUrl.TrimEnd('/')
+# Give up on a client request after this long. PowerShell's own default is 100 s, which made a
+# wrong or firewalled address stall every check (and the window's Test) for over a minute.
+$HttpTimeoutSec = 10
 # Deluge's Web UI has a password but no user name.
 if ($Client -eq 'Deluge') { $ClientUser = '' }
 
@@ -502,7 +505,7 @@ function Connect-Qb {
                 throw 'AUTH: No saved Web UI password. Run -Install -ClientUser <name> to save one.'
             }
             try {
-                $r = Invoke-WebRequest -Uri "$ClientUrl/api/v2/auth/login" -Method Post -UseBasicParsing `
+                $r = Invoke-WebRequest -TimeoutSec $HttpTimeoutSec -Uri "$ClientUrl/api/v2/auth/login" -Method Post -UseBasicParsing `
                      -Body @{ username = $ClientUser; password = $pw } -Headers $script:Headers -WebSession $script:Session
             } catch {
                 Reset-ClientSession
@@ -521,7 +524,7 @@ function Connect-Qb {
 
 function Invoke-Qb([string]$Path, [hashtable]$Body, [switch]$NoRetry) {
     if (-not $script:Session) { Connect-Qb }
-    $p = @{ Uri = "$ClientUrl$Path"; WebSession = $script:Session; Headers = $script:Headers; UseBasicParsing = $true }
+    $p = @{ Uri = "$ClientUrl$Path"; TimeoutSec = $HttpTimeoutSec; WebSession = $script:Session; Headers = $script:Headers; UseBasicParsing = $true }
     if ($Body) { $p.Method = 'Post'; $p.Body = $Body }
     try { return Invoke-RestMethod @p }
     catch {
@@ -556,7 +559,7 @@ function Invoke-TrRpc([string]$Method, [hashtable]$Arguments, [int]$Attempt = 0)
     if ($script:ClientToken) { $headers['X-Transmission-Session-Id'] = $script:ClientToken }
     $body = @{ method = $Method; arguments = $Arguments } | ConvertTo-Json -Depth 5 -Compress
     try {
-        $r = Invoke-WebRequest -Uri "$ClientUrl/transmission/rpc" -Method Post -UseBasicParsing `
+        $r = Invoke-WebRequest -TimeoutSec $HttpTimeoutSec -Uri "$ClientUrl/transmission/rpc" -Method Post -UseBasicParsing `
              -ContentType 'application/json' -Body $body -Headers $headers
     } catch {
         $status = Get-HttpStatus $_
@@ -597,7 +600,7 @@ $script:DelugeId = 0
 function Invoke-DelugeRaw([string]$Method, [object[]]$Params) {
     $script:DelugeId++
     $body = @{ method = $Method; params = $Params; id = $script:DelugeId } | ConvertTo-Json -Depth 6 -Compress
-    $r = Invoke-WebRequest -Uri "$ClientUrl/json" -Method Post -UseBasicParsing -ContentType 'application/json' `
+    $r = Invoke-WebRequest -TimeoutSec $HttpTimeoutSec -Uri "$ClientUrl/json" -Method Post -UseBasicParsing -ContentType 'application/json' `
          -Body $body -WebSession $script:Session
     return ((Get-ResponseText $r) | ConvertFrom-Json)
 }
@@ -656,7 +659,7 @@ function Connect-uTorrent {
     $script:Session = New-Object Microsoft.PowerShell.Commands.WebRequestSession
     $script:Headers = Get-BasicAuthHeader
     try {
-        $r = Invoke-WebRequest -Uri "$ClientUrl/gui/token.html" -UseBasicParsing -Headers $script:Headers -WebSession $script:Session
+        $r = Invoke-WebRequest -TimeoutSec $HttpTimeoutSec -Uri "$ClientUrl/gui/token.html" -UseBasicParsing -Headers $script:Headers -WebSession $script:Session
     } catch {
         $status = Get-HttpStatus $_
         Reset-ClientSession
@@ -670,7 +673,7 @@ function Connect-uTorrent {
 function Invoke-uTorrent([string]$Query, [switch]$NoRetry) {
     if (-not $script:Session) { Connect-uTorrent }
     try {
-        $r = Invoke-WebRequest -Uri "$ClientUrl/gui/?token=$($script:ClientToken)&$Query" -UseBasicParsing `
+        $r = Invoke-WebRequest -TimeoutSec $HttpTimeoutSec -Uri "$ClientUrl/gui/?token=$($script:ClientToken)&$Query" -UseBasicParsing `
              -Headers $script:Headers -WebSession $script:Session
         return ((Get-ResponseText $r) | ConvertFrom-Json)
     } catch {

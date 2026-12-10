@@ -38,4 +38,9 @@ Renamed to **VpnPortSync for Windows**; supports more VPNs and more torrent clie
   `-Client` without `-ClientUrl` / `-ClientUser` uses the new client's default address and no user name.
 - `-Install` stops a running copy before re-registering the task, so new settings take effect at once
   (before, the old copy kept running with the old settings until the next logon).
+- Settings window stays responsive: Test and Apply run in the background; task status is read
+  through Task Scheduler's COM interface instead of Get-ScheduledTask (WMI) and only every 10 s;
+  the log view re-reads `sync.log` only when it changed.
+- Client requests time out after 10 s (PowerShell's default is 100 s), so a wrong or silent
+  address no longer stalls a check or the window's Test for over a minute.
 - `NatPmp` caps `-IntervalSeconds` at 45 so the 60 s mapping never lapses.

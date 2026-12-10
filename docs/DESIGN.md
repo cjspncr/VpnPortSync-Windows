@@ -117,6 +117,11 @@ of truth for both the window and the command line.
   password or bypass deletes the API-key file, since a saved key always wins.
 - **Elevation:** relaunches itself with UAC on open. This keeps the same account (and so the same
   `%LOCALAPPDATA%` and DPAPI key) only when the user is an administrator.
+- **Responsiveness:** Test and Apply run `Sync-VpnPort.ps1` in a separate runspace
+  (`Start-SyncJob`), polled by a 150 ms timer, so the window never blocks on the network or Task
+  Scheduler. Task state comes from the `Schedule.Service` COM object (milliseconds) rather than
+  `Get-ScheduledTask` (WMI, a large part of a second per call), checked every 10 s; the log view
+  checks `sync.log`'s size and timestamp every 2 s and re-reads it only when they change.
 - **Logic and window are split** at a marker comment, so the logic can be dot-sourced and tested
   without loading Windows Forms.
 

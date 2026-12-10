@@ -75,10 +75,29 @@ function Get-PasswordFile([string]$Client) {
     return (Join-Path $DataDir "$($Client.ToLower())-password.txt")
 }
 
+# Looks up one task. Uses Task Scheduler's COM interface, which answers in milliseconds;
+# Get-ScheduledTask goes through WMI and can take a large part of a second per call, which
+# froze the window when it ran on every refresh. Falls back to Get-ScheduledTask if COM fails.
+$script:TaskService = $null
+function Get-TaskInfo([string]$Name) {
+    if ($null -eq $script:TaskService) {
+        try { $svc = New-Object -ComObject Schedule.Service; $svc.Connect(); $script:TaskService = $svc }
+        catch { $script:TaskService = $false }
+    }
+    if ($script:TaskService) {
+        try { $t = $script:TaskService.GetFolder('\').GetTask($Name) } catch { return $null }   # not found
+        $states = @{ 0 = 'Unknown'; 1 = 'Disabled'; 2 = 'Queued'; 3 = 'Ready'; 4 = 'Running' }
+        return [pscustomobject]@{ TaskName = $Name; State = $states[[int]$t.State]; Arguments = $t.Definition.Actions.Item(1).Arguments }
+    }
+    $t = Get-ScheduledTask -TaskName $Name -ErrorAction SilentlyContinue
+    if (-not $t) { return $null }
+    return [pscustomobject]@{ TaskName = $t.TaskName; State = [string]$t.State; Arguments = $t.Actions[0].Arguments }
+}
+
 # Finds the newest installed task (this one, or an older name).
 function Get-InstalledTask {
     foreach ($n in @($TaskName) + $OldTaskNames) {
-        $t = Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue
+        $t = Get-TaskInfo $n
         if ($t) { return $t }
     }
     return $null
@@ -93,7 +112,7 @@ function Get-InstalledSettings {
     foreach ($k in $Defaults.Keys) { $s[$k] = $Defaults[$k] }
     $s.FromOld = ($task.TaskName -ne $TaskName)
     if ($task.TaskName -eq 'Proton qBittorrent Port Sync') { $s.Provider = 'Proton' }
-    $a = $task.Actions[0].Arguments
+    $a = $task.Arguments
     if ($a -match '-File\s+"([^"]+)"')                 { $s.ScriptPath = $Matches[1] }
     if ($a -match '-Provider\s+(\w+)')                 { $s.Provider = $Matches[1] }
     if ($a -match '-Client\s+(\w+)')                   { $s.Client = $Matches[1] }
@@ -220,6 +239,26 @@ function Install-AppFiles([string]$SourceDir) {
 # Runs Sync-VpnPort.ps1 in this process and returns everything it printed.
 function Invoke-SyncScript([string]$Path, [hashtable]$Params) {
     return (& $Path @Params *>&1 | Out-String).Trim()
+}
+
+# Starts Sync-VpnPort.ps1 on a background thread (its own runspace) so the window keeps
+# responding while Test or Apply waits on the network or Task Scheduler.
+function Start-SyncJob([string]$Path, [hashtable]$Params) {
+    $ps = [powershell]::Create()
+    [void]$ps.AddScript({ param($p, $a) (& $p @a *>&1 | Out-String).Trim() }).AddArgument($Path).AddArgument($Params)
+    return [pscustomobject]@{ PS = $ps; Handle = $ps.BeginInvoke() }
+}
+
+# Collects a finished job: Output = what the script printed, Error = why it stopped, if it did.
+function Receive-SyncJob($Job) {
+    $out = ''; $err = $null
+    try {
+        $out = ($Job.PS.EndInvoke($Job.Handle) | Out-String).Trim()
+        if ($Job.PS.HadErrors -and $Job.PS.Streams.Error.Count) { $err = ($Job.PS.Streams.Error | ForEach-Object { $_.ToString() }) -join "`n" }
+    } catch {
+        $err = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message }
+    } finally { $Job.PS.Dispose() }
+    return [pscustomobject]@{ Output = $out; Error = $err }
 }
 
 # $true when this window was opened from a downloaded copy whose scripts differ from the
@@ -479,10 +518,19 @@ function Import-Settings {
     Update-Controls
 }
 
-function Update-Status {
-    $lblStatus.Text = Get-TaskStatus
-    if ($script:NewFiles) { $lblStatus.Text += '  A different version is open: click Update to install it.' }
-    if (Test-Path $SyncLog) {
+$script:LogStamp = ''
+function Update-Status([switch]$Log) {
+    if (-not $Log) {
+        if ($script:Job) { return }    # the status line says "Working..." during Test / Apply
+        $lblStatus.Text = Get-TaskStatus
+        if ($script:NewFiles) { $lblStatus.Text += '  A different version is open: click Update to install it.' }
+    }
+    $item = Get-Item $SyncLog -ErrorAction SilentlyContinue
+    if ($item) {
+        # Re-read only when the file changed since the last look.
+        $stamp = "$($item.LastWriteTimeUtc.Ticks)/$($item.Length)"
+        if ($stamp -eq $script:LogStamp) { return }
+        $script:LogStamp = $stamp
         try {
             $text = (Get-Content $SyncLog -Tail 40 -ErrorAction Stop) -join "`r`n"
             if ($text -ne $txtLog.Text) {
@@ -494,6 +542,27 @@ function Update-Status {
     } elseif (-not $txtLog.Text) {
         $txtLog.Text = 'No log yet. It appears here once the sync is running.'
     }
+}
+
+# Runs Sync-VpnPort.ps1 in the background; $OnDone gets the result when it finishes.
+$script:Job = $null
+function Start-Work([string]$Path, [hashtable]$Params, [string]$Message, [scriptblock]$OnDone) {
+    foreach ($b in $btnTest, $btnApply, $btnRemove) { $b.Enabled = $false }
+    $lblStatus.Text = $Message
+    $form.UseWaitCursor = $true
+    $script:JobDone = $OnDone
+    $script:Job = Start-SyncJob $Path $Params
+    $jobTimer.Start()
+}
+function Complete-Work {
+    if (-not $script:Job -or -not $script:Job.Handle.IsCompleted) { return }
+    $jobTimer.Stop()
+    $result = Receive-SyncJob $script:Job
+    $script:Job = $null
+    $form.UseWaitCursor = $false
+    $btnTest.Enabled = $true; $btnRemove.Enabled = $true
+    Update-Controls                  # sets Apply's enabled state
+    & $script:JobDone $result
 }
 
 function Show-Output([string]$Title, [string]$Text) {
@@ -542,42 +611,43 @@ $btnTest.Add_Click({
     if ($problems.Count) { Show-Problems $problems; return }
     $syncPath = Join-Path $PSScriptRoot 'Sync-VpnPort.ps1'
     if (-not (Test-Path $syncPath)) { $syncPath = Join-Path $InstallDir 'Sync-VpnPort.ps1' }
-    $form.UseWaitCursor = $true; $form.Refresh()
-    try {
-        $p = Get-SyncParameters $s
-        $p.Diagnose = $true
-        $out = Invoke-SyncScript $syncPath $p
-        if ($s.Secret) { $out = "Note: Test uses the SAVED login. The password/key you typed is saved by Apply.`r`n`r`n$out" }
-        Show-Output 'Test result (nothing was changed)' $out
-    } catch { Show-Output 'Test failed' $_.Exception.Message }
-    finally { $form.UseWaitCursor = $false }
+    $p = Get-SyncParameters $s
+    $p.Diagnose = $true
+    $script:TestNote = if ($s.Secret) { "Note: Test uses the SAVED login. The password/key you typed is saved by Apply.`r`n`r`n" } else { '' }
+    Start-Work $syncPath $p 'Testing... (asking the VPN and the torrent client)' {
+        param($r)
+        Update-Status
+        if ($r.Error) { Show-Output 'Test failed' (($r.Output + "`r`n`r`n" + $r.Error).Trim()) }
+        else { Show-Output 'Test result (nothing was changed)' ($script:TestNote + $r.Output) }
+    }
 })
 
 $btnApply.Add_Click({
     $s = Get-FormSettings
     $problems = Test-Settings $s
     if ($problems.Count) { Show-Problems $problems; return }
-    $form.UseWaitCursor = $true; $form.Refresh()
-    $log = @()
     try {
-        Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
-        $log += Install-AppFiles $PSScriptRoot
+        # Copying files and saving the login take a moment; -Install (which also stops the
+        # running copy) runs in the background.
+        $script:ApplyLog = @(Install-AppFiles $PSScriptRoot)
         Save-Login $s
-        $p = Get-SyncParameters $s
-        $p.Install = $true
-        $p.NoPrompt = $true    # this window has no console to answer a prompt
-        $log += Invoke-SyncScript (Join-Path $InstallDir 'Sync-VpnPort.ps1') $p
+    } catch { Show-Output 'Apply failed' $_.Exception.Message; return }
+    $p = Get-SyncParameters $s
+    $p.Install = $true
+    $p.NoPrompt = $true    # this window has no console to answer a prompt
+    Start-Work (Join-Path $InstallDir 'Sync-VpnPort.ps1') $p 'Applying... (restarting the sync)' {
+        param($r)
+        $text = (($script:ApplyLog -join "`r`n") + "`r`n" + $r.Output).Trim()
+        if ($r.Error) { Show-Output 'Apply failed' (($text + "`r`n`r`n" + $r.Error).Trim()); Update-Status; return }
         $txtSecret.Text = ''
         Import-Settings
         Update-Status
-        if (($log -join "`n") -match 'Removed the old ProtonPortSync') {
-            Show-Output 'Installed' (($log -join "`r`n") + "`r`n`r`nYou can delete the old Sync-ProtonPort.ps1 and %LOCALAPPDATA%\ProtonPortSync.")
+        if ($text -match 'Removed the older task') {
+            Show-Output 'Installed' ($text + "`r`n`r`nIf you came from ProtonPortSync, you can delete the old Sync-ProtonPort.ps1 and %LOCALAPPDATA%\ProtonPortSync.")
         } else {
             $lblStatus.Text = "Applied at $(Get-Date -Format 'HH:mm:ss'). $(Get-TaskStatus)"
         }
-    } catch {
-        Show-Output 'Apply failed' ((($log -join "`r`n") + "`r`n`r`n" + $_.Exception.Message).Trim())
-    } finally { $form.UseWaitCursor = $false }
+    }
 })
 
 $btnLog.Add_Click({
@@ -606,15 +676,28 @@ $btnClose.Add_Click({ $form.Close() })
 
 $form.Add_FormClosing({
     param($formSender, $e)
+    if ($script:Job) {
+        [void][System.Windows.Forms.MessageBox]::Show('Wait for Test / Apply to finish.', $AppName)
+        $e.Cancel = $true; return
+    }
     if ($script:Installed -and (Get-Fingerprint) -ne $script:Baseline) {
         $a = [System.Windows.Forms.MessageBox]::Show('You have changes that were not applied. Close anyway?', $AppName, 'YesNo', 'Question')
         if ($a -eq 'No') { $e.Cancel = $true }
     }
 })
 
+# Log view: every 2 s, re-read only if the file changed. Task state: every 10 s.
+$script:Tick = 0
 $timer = New-Object System.Windows.Forms.Timer
-$timer.Interval = 3000
-$timer.Add_Tick({ Update-Status })
+$timer.Interval = 2000
+$timer.Add_Tick({
+    $script:Tick++
+    if ($script:Tick % 5 -eq 0) { Update-Status } else { Update-Status -Log }
+})
+# Checks whether a background Test / Apply has finished.
+$jobTimer = New-Object System.Windows.Forms.Timer
+$jobTimer.Interval = 150
+$jobTimer.Add_Tick({ Complete-Work })
 
 Import-Settings
 Update-Status
