@@ -3,3 +3,4 @@
 *.md  text eol=lf
 *.txt text eol=crlf
 *.log text eol=crlf
+*.cmd text eol=crlf

@@ -75,6 +75,22 @@ new folder has none (DPAPI files stay valid for the same user on the same PC) an
 *Proton qBittorrent Port Sync* task. The updater reads the old task's arguments, sets
 `-Provider Proton`, and installs `Sync-VpnPort.ps1` in the old script's folder.
 
+## Settings window (`VpnPortSync-GUI.ps1`)
+Windows Forms, so it runs on stock PowerShell 5.1. It holds no settings of its own: it reads them
+back from the logon task's command line (the same parsing the updater uses), and **Apply** writes
+them by calling `Sync-VpnPort.ps1 -Install` in-process. The task is therefore the single source
+of truth for both the window and the command line.
+
+- **Dirty tracking:** a text fingerprint of every control is taken after load/apply; Apply is
+  enabled only when the current fingerprint differs (or nothing is installed yet).
+- **Login:** the window writes the DPAPI files itself (same format as `Read-Host -AsSecureString`
+  in the script), because `-Install` would otherwise prompt on a console nobody sees. Choosing
+  password or bypass deletes the API-key file, since a saved key always wins.
+- **Elevation:** relaunches itself with UAC on open. This keeps the same account (and so the same
+  `%LOCALAPPDATA%` and DPAPI key) only when the user is an administrator.
+- **Logic and window are split** at a marker comment, so the logic can be dot-sourced and tested
+  without loading Windows Forms.
+
 ## Files written
 
 | Path | Purpose |
@@ -83,6 +99,8 @@ new folder has none (DPAPI files stay valid for the same user on the same PC) an
 | `%LOCALAPPDATA%\VpnPortSync\qb-password.txt` | DPAPI-encrypted Web UI password (optional) |
 | `%LOCALAPPDATA%\VpnPortSync\qb-apikey.txt` | DPAPI-encrypted API key (optional) |
 | Task Scheduler: *VPN qBittorrent Port Sync* | Logon task |
+| `%LOCALAPPDATA%\Programs\VpnPortSync\` | Installed scripts (window install) |
+| Start Menu: *VpnPortSync* | Opens the settings window |
 
 ## Known risks
 

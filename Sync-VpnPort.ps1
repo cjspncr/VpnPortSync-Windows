@@ -515,6 +515,9 @@ if ($Install) {
     if ($AdapterMatch)                              { $arg += " -AdapterMatch `"$AdapterMatch`"" }
     if ($PiactlPath)                                { $arg += " -PiactlPath `"$PiactlPath`"" }
 
+    # Stop a copy that's already running: the task ignores a second start while one runs,
+    # so without this the old settings would stay in effect until the next logon.
+    Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
     $action   = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg
     $trigger  = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
@@ -569,7 +572,7 @@ if ($Diagnose) {
 
     if ($Provider -ne 'NatPmp') {
         $s = Get-VpnStatus
-        Write-Host "`n== Result: provider $($s.Name), VPN up: $($s.Up), port the script would use: $($s.Port) $(if ($s.Detail) { "($($s.Detail))" }) =="
+        Write-Host "`n== Result: provider $($s.Name), VPN up: $(if ($null -eq $s.Up) { 'unknown (no adapter to check)' } else { $s.Up }), port the script would use: $($s.Port) $(if ($s.Detail) { "($($s.Detail))" }) =="
     } else {
         Write-Host "`n== Result: NAT-PMP port is requested only when syncing (run -Once to try it) =="
     }

@@ -59,6 +59,32 @@ ExpressVPN, Surfshark, CyberGhost, Mullvad (removed in 2023), IVPN (removed in 2
 
 ## Quick start
 
+Set up qBittorrent and your VPN (steps 1 and 3 below), then use either the window or the command line.
+
+## Easiest: the settings window
+
+1. Download the repo (**Code → Download ZIP**) and extract it anywhere, e.g. Downloads.
+2. Double-click **`VpnPortSync.cmd`** and accept the administrator prompt (needed to create the logon task).
+3. Pick your VPN provider, enter qBittorrent's Web UI address and login, and click **Test** to see
+   what the script finds. Test changes nothing.
+4. Click **Install**. The window copies itself and the scripts to
+   `%LOCALAPPDATA%\Programs\VpnPortSync`, adds a **VpnPortSync** Start Menu shortcut, saves your
+   login encrypted, and starts the sync. You can delete the extracted ZIP afterwards.
+
+To change settings later, open **VpnPortSync** from the Start Menu. Nothing changes until you
+click **Apply**, which is only enabled after you edit something; it then saves the settings and
+restarts the sync right away. The bottom of the window shows the live `sync.log`, and
+**Uninstall...** removes everything. If you used ProtonPortSync, the window starts from its
+settings and Install replaces it.
+
+> Your Windows account needs to be an administrator. If the admin prompt asks for a *different*
+> account's password, the settings and saved login would land in that account, so use the
+> command-line install below from your own admin account instead.
+
+## Command-line install
+
+### Steps
+
 ### 1. Turn on qBittorrent's Web UI
 **Tools → Options → Web UI**
 1. Check **Web User Interface (Remote control)**.
@@ -159,6 +185,7 @@ Connections** or with `Get-NetAdapter` while connected. Examples: `"Eddie|AirVPN
 | `Sync-VpnPort.ps1 -Uninstall` | Removes the scheduled task. |
 | `Sync-VpnPort.ps1 -ResetCredentials` | Deletes the saved password and API key. |
 | `Update-VpnPortSync.ps1 [options]` | Installs a newer version over the current one, keeping your settings. |
+| `VpnPortSync.cmd` | Opens the settings window (`VpnPortSync-GUI.ps1`). |
 
 ### Options
 
@@ -203,7 +230,10 @@ Afterwards you can delete `Sync-ProtonPort.ps1` and `%LOCALAPPDATA%\ProtonPortSy
 
 ## Updating
 
-Same command as above, from the folder with the new files. It keeps your settings; any option you
+**Window:** extract the new version and double-click its `VpnPortSync.cmd`. It notices the
+installed scripts are different and offers **Update**, which installs them with your current settings.
+
+**Command line:** same command as above, from the folder with the new files. It keeps your settings; any option you
 add (`-Provider PIA`, `-IntervalSeconds 15`, ...) changes just that setting.
 
 ## Uninstall
