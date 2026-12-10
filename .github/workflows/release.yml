@@ -1,19 +1,29 @@
 name: Release
 
-# Push a tag like v1.0.0 to build VpnPortSync.exe and publish it, with a ZIP of the
-# scripts, as a GitHub Release.
+# Publish a release on GitHub (Releases -> Draft a new release, with a tag like v1.0.0).
+# This builds VpnPortSync.exe and attaches it, plus a ZIP of the scripts, to that release.
+# It can also be started by hand (Actions -> Release -> Run workflow) for an existing tag.
 on:
-  push:
-    tags: ['v*']
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag to attach the files to (e.g. v1.0.0)'
+        required: true
 
 permissions:
-  contents: write   # needed to create the release
+  contents: write   # needed to upload files to the release
 
 jobs:
   release:
     runs-on: windows-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
       - name: Build VpnPortSync.exe
         shell: powershell
         run: .\build-exe.ps1
@@ -21,11 +31,9 @@ jobs:
         shell: powershell
         run: |
           $files = 'Sync-VpnPort.ps1','Update-VpnPortSync.ps1','VpnPortSync-GUI.ps1','VpnPortSync.cmd','VpnPortSync.exe','README.md','LICENSE','CHANGELOG.md'
-          Compress-Archive -Path $files -DestinationPath "VpnPortSync-${{ github.ref_name }}.zip"
-      - name: Create release
+          Compress-Archive -Path $files -DestinationPath "VpnPortSync-$env:TAG.zip"
+      - name: Attach to the release
         shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "${{ github.ref_name }}" VpnPortSync.exe "VpnPortSync-${{ github.ref_name }}.zip" `
-            --title "VpnPortSync ${{ github.ref_name }}" --notes "See CHANGELOG.md."
+        run: gh release upload "$env:TAG" VpnPortSync.exe "VpnPortSync-$env:TAG.zip" --clobber

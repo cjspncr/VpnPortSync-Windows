@@ -294,8 +294,9 @@ Rebuild it after changing a script:
 
 - **Windows:** `powershell -ExecutionPolicy Bypass -File .\build-exe.ps1` (uses the C# compiler built into Windows).
 - **Linux/macOS:** `launcher/build.sh` (needs Mono's `mcs`).
-- **GitHub:** every push builds it (Actions → the run → *VpnPortSync.exe* artifact); pushing a tag
-  like `v1.0.0` publishes it as a Release.
+- **GitHub:** every push builds it (Actions → the run → *VpnPortSync.exe* artifact). Publishing a
+  release (Releases → *Draft a new release*, tag like `v1.0.0`) builds it and attaches it, plus a
+  ZIP of the scripts, to that release.
 
 ## Recommended: bind the client to the VPN
 

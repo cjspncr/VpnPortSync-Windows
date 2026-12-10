@@ -22,7 +22,7 @@ First release.
 ### Everything else
 - `VpnPortSync.exe`: one-file launcher with the scripts embedded; opens the settings window
   without a console window, asks for admin rights itself, and is what the Start Menu shortcut
-  opens after Install. Built by CI on every push and published on version tags.
+  opens after Install. Built by CI on every push and attached to each published release.
 - Logon scheduled task *VpnPortSync* (`-Install` / `-Uninstall`), `-Once`, `-Diagnose`.
 - Settings window and installer (`VpnPortSync.cmd`): per-client login choices, Test, Apply
   (enabled only after a change), live log, Uninstall, Update detection, System / Light / Dark theme.
