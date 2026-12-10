@@ -34,8 +34,8 @@ jobs:
         shell: powershell
         run: |
           Get-Help .\Sync-VpnPort.ps1 | Out-Null
-          # No VPN or qBittorrent on the runner: -Diagnose should still finish without throwing.
-          powershell -NoProfile -ExecutionPolicy Bypass -File .\Sync-VpnPort.ps1 -Diagnose
+          # No VPN or torrent client on the runner: -Diagnose should still finish without throwing.
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\Sync-VpnPort.ps1 -Diagnose -Provider Static -StaticPort 40000 -Client Transmission
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          powershell -NoProfile -ExecutionPolicy Bypass -File .\Sync-VpnPort.ps1 -Diagnose -Provider Static -StaticPort 40000
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\Sync-VpnPort.ps1 -Diagnose -Provider Auto
           if ($LASTEXITCODE -ne 0) { exit 1 }

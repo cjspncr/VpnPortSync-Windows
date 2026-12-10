@@ -1,7 +1,8 @@
 # Command examples
 
 All examples assume the scripts are in `C:\Scripts\VpnPortSync\`. Commands marked **(Admin)**
-need PowerShell opened with *Run as administrator*. `$S` below stands for:
+need PowerShell opened with *Run as administrator*. `-Provider` and `-Client` are required.
+`$S` below stands for:
 
 ```powershell
 $S = 'C:\Scripts\VpnPortSync\Sync-VpnPort.ps1'
@@ -10,74 +11,83 @@ $S = 'C:\Scripts\VpnPortSync\Sync-VpnPort.ps1'
 ## Check first (changes nothing)
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File $S -Diagnose                        # Proton app / PIA app
-powershell -ExecutionPolicy Bypass -File $S -Diagnose -Provider NatPmp       # Proton via WireGuard
-powershell -ExecutionPolicy Bypass -File $S -Diagnose -Client Deluge         # another torrent client
-powershell -ExecutionPolicy Bypass -File $S -Diagnose -Provider Static -StaticPort 38472 -AdapterMatch "Eddie|AirVPN"
+powershell -ExecutionPolicy Bypass -File $S -Diagnose -Provider Auto                        # VPN side only
+powershell -ExecutionPolicy Bypass -File $S -Diagnose -Provider NatPmp -Client Deluge
+powershell -ExecutionPolicy Bypass -File $S -Diagnose -Provider Static -StaticPort 38472 -Client BiglyBT -AdapterMatch "Eddie|AirVPN"
 ```
 
-## Install per VPN (Admin)
+## Install: VPN side (Admin)
+
+Pair any of these with any `-Client` line below.
 
 ```powershell
-# Proton app and/or PIA app, check every 15 s
-powershell -ExecutionPolicy Bypass -File $S -Install -IntervalSeconds 15
+# Whichever supported VPN app is connected (PIA or Proton VPN)
+powershell -ExecutionPolicy Bypass -File $S -Install -Provider Auto -Client Transmission
 
-# Only PIA, installed in a non-default folder
-powershell -ExecutionPolicy Bypass -File $S -Install -Provider PIA -PiactlPath "D:\Apps\PIA\piactl.exe"
+# WireGuard/OpenVPN config with NAT-PMP; gateway from your VPN's instructions
+powershell -ExecutionPolicy Bypass -File $S -Install -Provider NatPmp -NatPmpGateway 10.2.0.1 -Client Deluge -AdapterMatch "wg0"
 
-# Proton through the official WireGuard app (config made with NAT-PMP on)
-powershell -ExecutionPolicy Bypass -File $S -Install -Provider NatPmp -AdapterMatch "wg_proton"
+# PIA app installed in a non-default folder
+powershell -ExecutionPolicy Bypass -File $S -Install -Provider PIA -PiactlPath "D:\Apps\PIA\piactl.exe" -Client uTorrent -ClientUrl http://127.0.0.1:10000 -ClientUser admin
 
-# AirVPN reserved port
-powershell -ExecutionPolicy Bypass -File $S -Install -Provider Static -StaticPort 38472 -AdapterMatch "Eddie|AirVPN"
+# Proton VPN app, check every 15 s
+powershell -ExecutionPolicy Bypass -File $S -Install -Provider Proton -Client qBittorrent -IntervalSeconds 15
 
-# Windscribe ephemeral port (re-run with the new port when you renew it)
-powershell -ExecutionPolicy Bypass -File $S -Install -Provider Static -StaticPort 25252 -AdapterMatch "Windscribe"
+# Fixed port: AirVPN, TorGuard, Windscribe...
+powershell -ExecutionPolicy Bypass -File $S -Install -Provider Static -StaticPort 38472 -Client BiglyBT -AdapterMatch "Eddie|AirVPN"
 ```
 
-## Torrent clients and logins (Admin)
+## Install: client side (Admin)
 
 ```powershell
-# qBittorrent
-powershell -ExecutionPolicy Bypass -File $S -Install -ClientUser admin                  # password, asked once
-powershell -ExecutionPolicy Bypass -File $S -Install -ApiKey                            # 5.2+ API key
-powershell -ExecutionPolicy Bypass -File $S -Install -ClientUrl http://127.0.0.1:9090   # Web UI on another port
+# BiglyBT (BiglyBT Web Remote plugin), with or without a login
+powershell -ExecutionPolicy Bypass -File $S -Install -Provider Auto -Client BiglyBT
+powershell -ExecutionPolicy Bypass -File $S -Install -Provider Auto -Client BiglyBT -ClientUser me
 
-# Transmission (remote access on, with or without authentication)
-powershell -ExecutionPolicy Bypass -File $S -Install -Client Transmission
-powershell -ExecutionPolicy Bypass -File $S -Install -Client Transmission -ClientUser me
+# Deluge (WebUi plugin; asks for its password, Enter keeps the default 'deluge')
+powershell -ExecutionPolicy Bypass -File $S -Install -Provider Auto -Client Deluge
 
-# BiglyBT with the BiglyBT Web Remote plugin
-powershell -ExecutionPolicy Bypass -File $S -Install -Client BiglyBT
+# qBittorrent: localhost bypass, password, API key, or Web UI on another port
+powershell -ExecutionPolicy Bypass -File $S -Install -Provider Auto -Client qBittorrent
+powershell -ExecutionPolicy Bypass -File $S -Install -Provider Auto -Client qBittorrent -ClientUser admin
+powershell -ExecutionPolicy Bypass -File $S -Install -Provider Auto -Client qBittorrent -ApiKey
+powershell -ExecutionPolicy Bypass -File $S -Install -Provider Auto -Client qBittorrent -ClientUrl http://127.0.0.1:9090
 
-# Deluge with the WebUi plugin (asks for its password; Enter keeps the default 'deluge')
-powershell -ExecutionPolicy Bypass -File $S -Install -Client Deluge
+# Transmission (remote access on), with or without authentication
+powershell -ExecutionPolicy Bypass -File $S -Install -Provider Auto -Client Transmission
+powershell -ExecutionPolicy Bypass -File $S -Install -Provider Auto -Client Transmission -ClientUser me
 
 # uTorrent / BitTorrent Classic, Web UI on alternative port 10000
-powershell -ExecutionPolicy Bypass -File $S -Install -Client uTorrent -ClientUrl http://127.0.0.1:10000 -ClientUser admin
+powershell -ExecutionPolicy Bypass -File $S -Install -Provider Auto -Client uTorrent -ClientUrl http://127.0.0.1:10000 -ClientUser admin
+```
+
+## Logs and passwords
+
+```powershell
+# Keep the log 30 days, no size limit (Admin)
+powershell -ExecutionPolicy Bypass -File $S -Install -Provider Auto -Client Deluge -MaxLogDays 30 -MaxLogKB 0
 
 # Forget every saved password and the API key
 powershell -ExecutionPolicy Bypass -File $S -ResetCredentials
 ```
 
-## Updating / moving from ProtonPortSync (Admin)
+## Updating (Admin)
 
-Or double-click the new `VpnPortSync.cmd` and click **Update**.
-
-From the folder holding the new `Sync-VpnPort.ps1` and `Update-VpnPortSync.ps1`:
+Double-click the new `VpnPortSync.cmd` and click **Update**, or from the folder holding the new
+`Sync-VpnPort.ps1` and `Update-VpnPortSync.ps1`:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\Update-VpnPortSync.ps1                       # keep everything
-powershell -ExecutionPolicy Bypass -File .\Update-VpnPortSync.ps1 -Provider Auto        # also watch PIA
+powershell -ExecutionPolicy Bypass -File .\Update-VpnPortSync.ps1 -Provider PIA         # change the VPN
+powershell -ExecutionPolicy Bypass -File .\Update-VpnPortSync.ps1 -Client Transmission  # change the client (default address)
 powershell -ExecutionPolicy Bypass -File .\Update-VpnPortSync.ps1 -StaticPort 41000     # new reserved port
-powershell -ExecutionPolicy Bypass -File .\Update-VpnPortSync.ps1 -Client Transmission  # switch client (default address)
 ```
 
 ## Everyday
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File $S -Once                           # sync now, once
-Get-Content "$env:LOCALAPPDATA\VpnPortSync\sync.log" -Tail 20 -Wait          # watch the log
+powershell -ExecutionPolicy Bypass -File $S -Once -Provider Auto -Client Deluge     # sync now, once
+Get-Content "$env:LOCALAPPDATA\VpnPortSync\sync.log" -Tail 20 -Wait                 # watch the log
 Get-ScheduledTask -TaskName 'VpnPortSync' | Select TaskName, State
 powershell -ExecutionPolicy Bypass -File $S -Uninstall
 ```

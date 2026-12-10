@@ -1,6 +1,6 @@
 # Never commit saved credentials or local logs
-qb-password.txt
-qb-apikey.txt
+*-password.txt
+*-apikey.txt
 sync.log
 *.bak
 Thumbs.db

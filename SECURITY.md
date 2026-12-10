@@ -11,7 +11,7 @@
   especially if you use **Bypass authentication for clients on localhost**.
 - Bind the torrent client to your VPN's network interface so torrent
   traffic can't leave outside the VPN if the tunnel drops.
-- Never paste your password, API key, or the contents of `qb-*.txt` into an issue.
+- Never paste your password, API key, or the contents of the `*-password.txt` / `*-apikey.txt` files into an issue.
 
 ## Reporting a vulnerability
 Please open a GitHub issue **without** sensitive details and ask for a private contact,

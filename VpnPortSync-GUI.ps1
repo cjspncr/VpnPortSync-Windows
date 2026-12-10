@@ -26,28 +26,28 @@ $ErrorActionPreference = 'Stop'
 # ================================================================ paths and names
 $AppName      = 'VpnPortSync'
 $TaskName     = 'VpnPortSync'
-$OldTaskNames = @('VPN qBittorrent Port Sync', 'Proton qBittorrent Port Sync')   # newer first
 $InstallDir   = Join-Path $env:LOCALAPPDATA 'Programs\VpnPortSync'
 $DataDir      = Join-Path $env:LOCALAPPDATA 'VpnPortSync'
-$OldDataDir   = Join-Path $env:LOCALAPPDATA 'ProtonPortSync'
 $SyncLog      = Join-Path $DataDir 'sync.log'
-$ApiKeyFile   = Join-Path $DataDir 'qb-apikey.txt'
+$ApiKeyFile   = Join-Path $DataDir 'qbittorrent-apikey.txt'
 $Shortcut     = Join-Path ([Environment]::GetFolderPath('Programs')) 'VpnPortSync.lnk'
 $AppFiles     = @('Sync-VpnPort.ps1', 'Update-VpnPortSync.ps1', 'VpnPortSync-GUI.ps1', 'VpnPortSync.cmd')
-$Providers    = @('Auto', 'Proton', 'PIA', 'NatPmp', 'Static')
+$Providers    = @('Auto', 'NatPmp', 'PIA', 'Proton', 'Static')
 $ProviderHelp = @{
-    Auto   = 'Proton VPN app or PIA app. Uses PIA when it is connected, otherwise Proton.'
-    Proton = 'Proton VPN app. Reads the forwarded port from the app''s log.'
-    PIA    = 'Private Internet Access app. Turn on Request Port Forwarding in PIA.'
-    NatPmp = 'A VPN used without its app (e.g. Proton in the WireGuard app, config made with NAT-PMP on).'
-    Static = 'A fixed port you reserved on the VPN website (AirVPN, Windscribe, TorGuard...).'
+    ''     = 'Choose how your VPN gives you its forwarded port.'
+    Auto   = 'Whichever supported VPN app is connected (PIA or Proton VPN).'
+    NatPmp = 'A VPN used without its app that supports NAT-PMP (e.g. a WireGuard config with port forwarding on).'
+    PIA    = 'Private Internet Access app, with Request Port Forwarding on.'
+    Proton = 'Proton VPN app, with Port forwarding on.'
+    Static = 'A fixed port you reserved on the VPN website (AirVPN, TorGuard, Windscribe...).'
 }
-$Clients      = @('qBittorrent', 'Transmission', 'BiglyBT', 'Deluge', 'uTorrent')
+$Clients      = @('BiglyBT', 'Deluge', 'qBittorrent', 'Transmission', 'uTorrent')
 $ClientUrls   = @{
     qBittorrent = 'http://127.0.0.1:8080'; Transmission = 'http://127.0.0.1:9091'; BiglyBT = 'http://127.0.0.1:9091'
     Deluge = 'http://127.0.0.1:8112'; uTorrent = 'http://127.0.0.1:8080'
 }
 $ClientHelp   = @{
+    ''           = 'Choose the torrent client to keep in sync.'
     qBittorrent  = 'Tools > Options > Web UI: turn it on, IP address 127.0.0.1.'
     Transmission = 'Edit > Preferences > Remote: allow remote access (port 9091).'
     BiglyBT      = 'Install the "BiglyBT Web Remote" plugin (Tools > Plugins); default port 9091.'
@@ -63,17 +63,15 @@ $LoginLabels  = @{
     uTorrent     = @{ Bypass = $null;              Password = 'User + password'; ApiKey = $null }
 }
 $Defaults = @{
-    Provider = 'Auto'; StaticPort = 0; NatPmpGateway = '10.2.0.1'; AdapterMatch = ''; PiactlPath = ''
-    Client = 'qBittorrent'; ClientUrl = 'http://127.0.0.1:8080'; ClientUser = ''
+    Provider = ''; StaticPort = 0; NatPmpGateway = '10.2.0.1'; AdapterMatch = ''; PiactlPath = ''
+    Client = ''; ClientUrl = ''; ClientUser = ''
     IntervalSeconds = 15; MaxLogDays = 7; MaxLogKB = 512
 }
 
 # ================================================================ logic (no window code)
-# Same file names Sync-VpnPort.ps1 uses.
-function Get-PasswordFile([string]$Client) {
-    if ($Client -eq 'qBittorrent') { return (Join-Path $DataDir 'qb-password.txt') }
-    return (Join-Path $DataDir "$($Client.ToLower())-password.txt")
-}
+# Same file names Sync-VpnPort.ps1 uses: <client>-password.txt, qbittorrent-apikey.txt.
+function Get-PasswordFile([string]$Client) { return (Join-Path $DataDir "$($Client.ToLower())-password.txt") }
+
 
 # Looks up one task. Uses Task Scheduler's COM interface, which answers in milliseconds;
 # Get-ScheduledTask goes through WMI and can take a large part of a second per call, which
@@ -94,30 +92,20 @@ function Get-TaskInfo([string]$Name) {
     return [pscustomobject]@{ TaskName = $t.TaskName; State = [string]$t.State; Arguments = $t.Actions[0].Arguments }
 }
 
-# Finds the newest installed task (this one, or an older name).
-function Get-InstalledTask {
-    foreach ($n in @($TaskName) + $OldTaskNames) {
-        $t = Get-TaskInfo $n
-        if ($t) { return $t }
-    }
-    return $null
-}
+function Get-InstalledTask { return (Get-TaskInfo $TaskName) }
 
-# Reads the settings out of an installed task's command line. Returns $null if no task.
-# FromOld = an older task that Install will replace.
+# Reads the settings out of the installed task's command line. Returns $null if no task.
 function Get-InstalledSettings {
     $task = Get-InstalledTask
     if (-not $task) { return $null }
     $s = @{}
     foreach ($k in $Defaults.Keys) { $s[$k] = $Defaults[$k] }
-    $s.FromOld = ($task.TaskName -ne $TaskName)
-    if ($task.TaskName -eq 'Proton qBittorrent Port Sync') { $s.Provider = 'Proton' }
     $a = $task.Arguments
     if ($a -match '-File\s+"([^"]+)"')                 { $s.ScriptPath = $Matches[1] }
     if ($a -match '-Provider\s+(\w+)')                 { $s.Provider = $Matches[1] }
     if ($a -match '-Client\s+(\w+)')                   { $s.Client = $Matches[1] }
-    if ($a -match '-(?:Qb|Client)Url\s+"([^"]+)"')     { $s.ClientUrl = $Matches[1] }
-    if ($a -match '-(?:Qb|Client)User\s+"([^"]+)"')    { $s.ClientUser = $Matches[1] }
+    if ($a -match '-ClientUrl\s+"([^"]+)"')            { $s.ClientUrl = $Matches[1] }
+    if ($a -match '-ClientUser\s+"([^"]+)"')           { $s.ClientUser = $Matches[1] }
     if ($a -match '-IntervalSeconds\s+(\d+)')          { $s.IntervalSeconds = [int]$Matches[1] }
     if ($a -match '-MaxLogDays\s+(\d+)')               { $s.MaxLogDays = [int]$Matches[1] }
     if ($a -match '-MaxLogKB\s+(\d+)')                 { $s.MaxLogKB = [int]$Matches[1] }
@@ -128,16 +116,12 @@ function Get-InstalledSettings {
     return $s
 }
 
-# Which logins are saved for a client. For qBittorrent, an API key wins over a password
-# (same order the sync script uses), and ProtonPortSync's saved files count too.
+# Which logins are saved for a client. For qBittorrent an API key wins over a password
+# (same order the sync script uses).
 function Get-SavedLogin([string]$Client) {
-    $pw = Test-Path (Get-PasswordFile $Client)
-    $key = $false
-    if ($Client -eq 'qBittorrent') {
-        $key = (Test-Path $ApiKeyFile) -or (Test-Path (Join-Path $OldDataDir 'qb-apikey.txt'))
-        $pw  = $pw -or (Test-Path (Join-Path $OldDataDir 'qb-password.txt'))
-    }
-    [pscustomobject]@{ ApiKey = [bool]$key; Password = [bool]$pw }
+    if (-not $Client) { return [pscustomobject]@{ ApiKey = $false; Password = $false } }
+    $key = ($Client -eq 'qBittorrent') -and (Test-Path $ApiKeyFile)
+    [pscustomobject]@{ ApiKey = [bool]$key; Password = [bool](Test-Path (Get-PasswordFile $Client)) }
 }
 
 # Same encryption the sync script uses (Windows DPAPI, current user only).
@@ -149,6 +133,8 @@ function Save-SecretText([string]$Path, [string]$Plain) {
 # Returns a list of problems with the settings; empty = OK.
 function Test-Settings($s) {
     $err = @()
+    if (-not $s.Provider) { $err += 'Choose your VPN provider.' }
+    if (-not $s.Client)   { $err += 'Choose your torrent client.'; return , $err }
     if ($s.Provider -eq 'Static' -and ($s.StaticPort -lt 1024 -or $s.StaticPort -gt 65535)) {
         $err += 'Static needs the port you reserved on the VPN website (1024-65535).'
     }
@@ -193,7 +179,7 @@ function Get-SyncParameters($s) {
 # Saves the login the user picked, for the chosen client.
 function Save-Login($s) {
     $pwFile = Get-PasswordFile $s.Client
-    $oldKeys = @($ApiKeyFile, (Join-Path $OldDataDir 'qb-apikey.txt'))
+    $oldKeys = @($ApiKeyFile)
     switch ($s.Login) {
         'ApiKey'   { if ($s.Secret) { Save-SecretText $ApiKeyFile $s.Secret } }
         'Password' {
@@ -277,7 +263,6 @@ function Test-NewerFiles([string]$SourceDir) {
 function Get-TaskStatus {
     $t = Get-InstalledTask
     if (-not $t) { return 'Not installed. Choose your settings and click Install.' }
-    if ($t.TaskName -ne $TaskName) { return "Not installed yet. An older task ('$($t.TaskName)') is running; Install replaces it." }
     switch ([string]$t.State) {
         'Running' { return 'Running. It starts automatically at every logon.' }
         'Ready'   { return 'Installed but not running right now. Click Apply to restart it.' }
@@ -587,11 +572,13 @@ function Update-Controls {
     # selection if it landed on a hidden one.
     $c = [string]$cbClient.SelectedItem
     $lblClientHelp.Text = $ClientHelp[$c]
-    $labels = $LoginLabels[$c]
+    # Before a client is chosen there are no login choices to show.
+    $labels = if ($c) { $LoginLabels[$c] } else { @{ Bypass = $null; Password = $null; ApiKey = $null } }
+    $txtUrl.Enabled = [bool]$c
     foreach ($pair in @(@($rbBypass, 'Bypass'), @($rbPass, 'Password'), @($rbKey, 'ApiKey'))) {
         $rb = $pair[0]; $text = $labels[$pair[1]]
         $rb.Visible = [bool]$text
-        if ($text) { $rb.Text = $text } elseif ($rb.Checked) { $rbPass.Checked = $true }
+        if ($text) { $rb.Text = $text } elseif ($rb.Checked -and $c) { $rbPass.Checked = $true }
     }
 
     $login = Get-Login
@@ -599,8 +586,8 @@ function Update-Controls {
     # Show only the rows this login uses: User name for user + password (Deluge has none),
     # the secret row for a password or API key. When User name is hidden, the secret row
     # moves up into its place so there's no gap.
-    $showUser   = ($login -eq 'Password' -and $c -ne 'Deluge')
-    $showSecret = ($login -ne 'Bypass')
+    $showUser   = ($c -and $login -eq 'Password' -and $c -ne 'Deluge')
+    $showSecret = ($c -and $login -ne 'Bypass')
     $lblUser.Visible = $showUser; $txtUser.Visible = $showUser
     $lblSecret.Visible = $showSecret; $txtSecret.Visible = $showSecret; $lblSaved.Visible = $showSecret
     $y = if ($showUser) { 162 } else { 128 }
@@ -620,15 +607,15 @@ function Update-Controls {
 function Import-Settings {
     $script:Loading = $true
     $s = Get-InstalledSettings
-    $script:Installed = [bool]($s -and -not $s.FromOld)
+    $script:Installed = [bool]$s
     $script:NewFiles = $script:Installed -and (Test-NewerFiles $PSScriptRoot)
     if (-not $s) { $s = $Defaults.Clone() }
-    $cbProvider.SelectedItem = if ($Providers -contains $s.Provider) { $s.Provider } else { 'Auto' }
+    if ($Providers -contains $s.Provider) { $cbProvider.SelectedItem = $s.Provider } else { $cbProvider.SelectedIndex = -1 }
     $numStatic.Value   = [Math]::Max(0, [Math]::Min(65535, [int]$s.StaticPort))
     $txtGateway.Text   = $s.NatPmpGateway
     $txtAdapter.Text   = $s.AdapterMatch
     $txtPiactl.Text    = $s.PiactlPath
-    $cbClient.SelectedItem = if ($Clients -contains $s.Client) { $s.Client } else { 'qBittorrent' }
+    if ($Clients -contains $s.Client) { $cbClient.SelectedItem = $s.Client } else { $cbClient.SelectedIndex = -1 }
     $script:LastClient = [string]$cbClient.SelectedItem
     $txtUrl.Text       = $s.ClientUrl
     $txtUser.Text      = $s.ClientUser
@@ -728,7 +715,8 @@ $cbClient.Add_SelectedIndexChanged({
     $new = [string]$cbClient.SelectedItem
     # Swap the address only if it is still the previous client's default, so a custom
     # address the user typed is kept.
-    if ($script:LastClient -and $txtUrl.Text.Trim().TrimEnd('/') -eq $ClientUrls[$script:LastClient]) { $txtUrl.Text = $ClientUrls[$new] }
+    $url = $txtUrl.Text.Trim().TrimEnd('/')
+    if (-not $url -or ($script:LastClient -and $url -eq $ClientUrls[$script:LastClient])) { $txtUrl.Text = $ClientUrls[$new] }
     $script:LastClient = $new
     $txtSecret.Text = ''
     Update-Controls
@@ -779,11 +767,7 @@ $btnApply.Add_Click({
         $txtSecret.Text = ''
         Import-Settings
         Update-Status
-        if ($text -match 'Removed the older task') {
-            Show-Output 'Installed' ($text + "`r`n`r`nIf you came from ProtonPortSync, you can delete the old Sync-ProtonPort.ps1 and %LOCALAPPDATA%\ProtonPortSync.")
-        } else {
-            $lblStatus.Text = "Applied at $(Get-Date -Format 'HH:mm:ss'). $(Get-TaskStatus)"
-        }
+        $lblStatus.Text = "Applied at $(Get-Date -Format 'HH:mm:ss'). $(Get-TaskStatus)"
     }
 })
 
@@ -797,10 +781,8 @@ $btnRemove.Add_Click({
         "Remove the logon task, the Start Menu shortcut and the installed files?`r`n`r`nYes = also delete the saved login and the log`r`nNo = keep the saved login and the log",
         "Uninstall $AppName", 'YesNoCancel', 'Question')
     if ($a -eq 'Cancel') { return }
-    foreach ($t in @($TaskName) + $OldTaskNames) {
-        Stop-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue
-        Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue
-    }
+    Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
     Remove-Item $Shortcut -Force -ErrorAction SilentlyContinue
     Remove-Item $InstallDir -Recurse -Force -ErrorAction SilentlyContinue
     if ($a -eq 'Yes') { Remove-Item $DataDir -Recurse -Force -ErrorAction SilentlyContinue }

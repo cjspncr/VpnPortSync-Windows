@@ -1,62 +1,53 @@
 <#
 .SYNOPSIS
-    VpnPortSync for Windows v2.0.0  (successor to ProtonPortSync for Windows)
+    VpnPortSync for Windows v1.0.0
     https://github.com/cjspncr/VpnPortSync-Windows
 
     Keeps your torrent client's listening port ("port used for incoming connections")
-    in sync with the port your VPN forwards to you. Works with several VPN services
-    and several torrent clients.
+    in sync with the port your VPN forwards to you. You choose the VPN (-Provider) and the
+    torrent client (-Client); neither has a default.
 
 .DESCRIPTION
     Every check (60 s by default) the script:
-      1. Asks the chosen VPN "provider" whether the VPN is up and which port it forwards.
+      1. Asks the VPN provider whether the VPN is up and which port it forwards.
       2. Asks the torrent client, through its remote-control (Web UI / RPC) interface,
          which port it is listening on.
       3. If the two are different, sets the client's listening port to the VPN's port.
          The client keeps running; nothing is restarted.
 
     VPN providers (-Provider):
-      Auto     Default. Each check, uses PIA if the PIA app is connected, otherwise
-               Proton VPN if a Proton adapter is up. Handles switching between the two.
-      Proton   Proton VPN app for Windows. Reads the port from Proton's log file.
+      Auto     Any supported VPN app that reports its port: each check uses whichever of
+               the PIA app or the Proton VPN app is connected.
+      NatPmp   A VPN connected without its own app that hands out ports with NAT-PMP
+               (NAT Port Mapping Protocol), e.g. a WireGuard or OpenVPN config with port
+               forwarding turned on. Asks the VPN gateway (-NatPmpGateway) for a port and
+               keeps renewing it (a mapping expires after 60 s).
       PIA      Private Internet Access app. Asks the app with its piactl command.
-      NatPmp   Any VPN connected WITHOUT its own app that hands out ports with NAT-PMP
-               (NAT Port Mapping Protocol), e.g. Proton VPN through the official WireGuard
-               app with a "NAT-PMP (port forwarding)" config. The script asks the VPN
-               gateway for a port and keeps renewing it (the mapping expires after 60 s).
-      Static   VPNs where you reserve one fixed port on their website: AirVPN,
-               Windscribe (ephemeral or static IP), TorGuard, etc. You give the port
-               with -StaticPort; the script keeps the client on it.
+      Proton   Proton VPN app. Reads the port from the app's log file.
+      Static   A fixed port you reserve on the VPN's website (AirVPN, TorGuard,
+               Windscribe, ...). You give it with -StaticPort.
 
     Torrent clients (-Client), each through its own remote-control interface:
-      qBittorrent   Web UI API          default http://127.0.0.1:8080
-      Transmission  RPC                 default http://127.0.0.1:9091
-      BiglyBT       "BiglyBT Web Remote" plugin (speaks Transmission's RPC), default :9091
-      Deluge        Web UI JSON API     default http://127.0.0.1:8112
-      uTorrent      Web UI API (also BitTorrent Classic), default http://127.0.0.1:8080
-                    Needs Web UI "Alternative listening port" set; see README.
+      BiglyBT       "BiglyBT Web Remote" plugin (Transmission-style RPC), default http://127.0.0.1:9091
+      Deluge        WebUi plugin (JSON API),                            default http://127.0.0.1:8112
+      qBittorrent   Web UI (API v2),                                    default http://127.0.0.1:8080
+      Transmission  Remote access (RPC),                                default http://127.0.0.1:9091
+      uTorrent      Web UI (also BitTorrent Classic),                   default http://127.0.0.1:8080
+                    Needs the Web UI's "Alternative listening port"; see README.
 
 .NOTES
-    One-time check, changes nothing:      .\Sync-VpnPort.ps1 -Diagnose
-                                          .\Sync-VpnPort.ps1 -Diagnose -Provider PIA -Client Deluge
-    Sync one time and exit:               .\Sync-VpnPort.ps1 -Once
-    Install to run at every logon:        .\Sync-VpnPort.ps1 -Install
-       (pick a provider)                  .\Sync-VpnPort.ps1 -Install -Provider PIA
-       (AirVPN reserved port 38472)       .\Sync-VpnPort.ps1 -Install -Provider Static -StaticPort 38472 -AdapterMatch 'Eddie|AirVPN'
-       (qBittorrent with a password)      .\Sync-VpnPort.ps1 -Install -ClientUser admin
-       (qBittorrent API key)              .\Sync-VpnPort.ps1 -Install -ApiKey
-       (Transmission with a login)        .\Sync-VpnPort.ps1 -Install -Client Transmission -ClientUser me
-       (Deluge; asks for its password)    .\Sync-VpnPort.ps1 -Install -Client Deluge
-       (uTorrent, Web UI on port 10000)   .\Sync-VpnPort.ps1 -Install -Client uTorrent -ClientUrl http://127.0.0.1:10000 -ClientUser admin
+    One-time check, changes nothing:      .\Sync-VpnPort.ps1 -Diagnose -Provider PIA -Client Deluge
+    Sync one time and exit:               .\Sync-VpnPort.ps1 -Once -Provider Proton -Client Transmission
+    Install to run at every logon (examples):
+       .\Sync-VpnPort.ps1 -Install -Provider Static -StaticPort 38472 -Client qBittorrent -AdapterMatch 'Eddie|AirVPN'
+       .\Sync-VpnPort.ps1 -Install -Provider NatPmp -Client Deluge
+       .\Sync-VpnPort.ps1 -Install -Provider PIA -Client Transmission -ClientUser me
+       .\Sync-VpnPort.ps1 -Install -Provider Auto -Client uTorrent -ClientUrl http://127.0.0.1:10000 -ClientUser admin
+       .\Sync-VpnPort.ps1 -Install -Provider Proton -Client qBittorrent -ApiKey
     Forget saved passwords / API key:     .\Sync-VpnPort.ps1 -ResetCredentials
     Remove the scheduled task:            .\Sync-VpnPort.ps1 -Uninstall
 
-    -QbUrl and -QbUser (from ProtonPortSync and early 2.0 installs) still work; they are
-    the same as -ClientUrl and -ClientUser.
-
-    -Install also removes older tasks ("Proton qBittorrent Port Sync" from ProtonPortSync,
-    "VPN qBittorrent Port Sync" from early 2.0 builds) so two tasks never fight over the
-    port, and copies over a saved qBittorrent password / API key from ProtonPortSync.
+    -Install asks once for a password when one is needed and none is saved.
 
     After a rejected login it waits 60 s, then 120, 240, 480, capped at 600 s, so a wrong
     password can't get this PC banned by the client's Web UI.
@@ -76,13 +67,14 @@ param(
     # which saves passwords itself). A missing password is reported in sync.log instead.
     [switch]$NoPrompt,
 
-    # Where the forwarded port comes from. See .DESCRIPTION.
-    [ValidateSet('Auto', 'Proton', 'PIA', 'NatPmp', 'Static')]
-    [string]$Provider = 'Auto',
+    # Where the forwarded port comes from (required). See .DESCRIPTION.
+    [ValidateSet('Auto', 'NatPmp', 'PIA', 'Proton', 'Static')]
+    [string]$Provider,
     # Static: the port you reserved on the VPN's website.
     [ValidateRange(0, 65535)]
     [int]$StaticPort = 0,
-    # NatPmp: the VPN gateway's address inside the tunnel. 10.2.0.1 is Proton's.
+    # NatPmp: the VPN gateway's address inside the tunnel, from your VPN's port-forwarding
+    # instructions (10.2.0.1 is what Proton VPN uses).
     [string]$NatPmpGateway = '10.2.0.1',
     # Optional: only sync while a network adapter whose name or description matches this
     # regular expression is Up (e.g. 'Eddie|AirVPN', 'Windscribe', 'wg0'). Blank = provider default.
@@ -90,15 +82,13 @@ param(
     # PIA: full path to piactl.exe if PIA is installed somewhere unusual.
     [string]$PiactlPath = '',
 
-    # Which torrent client to keep in sync. See .DESCRIPTION.
-    [ValidateSet('qBittorrent', 'Transmission', 'BiglyBT', 'Deluge', 'uTorrent')]
-    [string]$Client = 'qBittorrent',
+    # Which torrent client to keep in sync (required). See .DESCRIPTION.
+    [ValidateSet('BiglyBT', 'Deluge', 'qBittorrent', 'Transmission', 'uTorrent')]
+    [string]$Client,
     # The client's Web UI / RPC address, scheme + host + port only. Blank = the client's default.
-    [Alias('QbUrl')]
     [string]$ClientUrl = '',
-    # Web UI / RPC user name. Blank = no login (qBittorrent localhost bypass, Transmission
-    # without authentication). Deluge has no user name, only a password.
-    [Alias('QbUser')]
+    # Web UI / RPC user name. Blank = no login (e.g. Transmission/BiglyBT without
+    # authentication, qBittorrent's localhost bypass). Deluge has no user name, only a password.
     [string]$ClientUser = '',
 
     [int]$IntervalSeconds = 60,
@@ -107,23 +97,26 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$ScriptVersion = '2.0.0'
+$ScriptVersion = '1.0.0'
 $TaskName      = 'VpnPortSync'
-$OldTaskNames  = @('Proton qBittorrent Port Sync',       # ProtonPortSync 1.x
-                   'VPN qBittorrent Port Sync')          # VpnPortSync 2.0 pre-release builds
 $DataDir       = Join-Path $env:LOCALAPPDATA 'VpnPortSync'
-$OldDataDir    = Join-Path $env:LOCALAPPDATA 'ProtonPortSync'
 $SyncLog       = Join-Path $DataDir 'sync.log'
 New-Item -ItemType Directory -Path $DataDir -Force | Out-Null
 
+# You choose both; there is no default VPN or client. -Diagnose can run with only -Provider.
+if (-not $Uninstall -and -not $ResetCredentials) {
+    if (-not $Provider) { throw 'Choose your VPN with -Provider: Auto, NatPmp, PIA, Proton or Static.' }
+    if (-not $Client -and -not $Diagnose) { throw 'Choose your torrent client with -Client: BiglyBT, Deluge, qBittorrent, Transmission or uTorrent.' }
+}
+
 $ClientDefaults = @{
-    qBittorrent  = 'http://127.0.0.1:8080'
-    Transmission = 'http://127.0.0.1:9091'
     BiglyBT      = 'http://127.0.0.1:9091'
     Deluge       = 'http://127.0.0.1:8112'
+    qBittorrent  = 'http://127.0.0.1:8080'
+    Transmission = 'http://127.0.0.1:9091'
     uTorrent     = 'http://127.0.0.1:8080'
 }
-if (-not $ClientUrl) { $ClientUrl = $ClientDefaults[$Client] }
+if (-not $ClientUrl -and $Client) { $ClientUrl = $ClientDefaults[$Client] }
 $ClientUrl = $ClientUrl.TrimEnd('/')
 # Give up on a client request after this long. PowerShell's own default is 100 s, which made a
 # wrong or firewalled address stall every check (and the window's Test) for over a minute.
@@ -131,14 +124,11 @@ $HttpTimeoutSec = 10
 # Deluge's Web UI has a password but no user name.
 if ($Client -eq 'Deluge') { $ClientUser = '' }
 
-# Saved secrets, DPAPI-encrypted to this Windows account. qBittorrent keeps the 1.x file
-# names so an upgrade finds them; every other client gets its own file.
-function Get-PasswordFile([string]$ForClient) {
-    if ($ForClient -eq 'qBittorrent') { return (Join-Path $DataDir 'qb-password.txt') }
-    return (Join-Path $DataDir "$($ForClient.ToLower())-password.txt")
-}
-$PasswordFile = Get-PasswordFile $Client
-$ApiKeyFile   = Join-Path $DataDir 'qb-apikey.txt'
+# Saved secrets, DPAPI-encrypted to this Windows account, one file per client:
+# <client>-password.txt, plus qbittorrent-apikey.txt.
+function Get-PasswordFile([string]$ForClient) { return (Join-Path $DataDir "$($ForClient.ToLower())-password.txt") }
+$PasswordFile = if ($Client) { Get-PasswordFile $Client } else { $null }
+$ApiKeyFile   = Join-Path $DataDir 'qbittorrent-apikey.txt'
 
 if ($Provider -eq 'Static' -and $StaticPort -lt 1024 -and -not $Uninstall -and -not $ResetCredentials) {
     throw 'With -Provider Static, give the port you reserved on the VPN website: -StaticPort <1024-65535>.'
@@ -745,40 +735,21 @@ function Sync-Once {
 
 # ================================================================ modes
 if ($Uninstall) {
-    foreach ($t in @($TaskName) + $OldTaskNames) {
-        if (Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue) {
-            Stop-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue
-            Unregister-ScheduledTask -TaskName $t -Confirm:$false
-            Write-Host "Removed scheduled task '$t'."
-        }
-    }
+    if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
+        Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+        Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
+        Write-Host "Removed scheduled task '$TaskName'."
+    } else { Write-Host "No '$TaskName' task to remove." }
     return
 }
 
 if ($ResetCredentials) {
-    Remove-Item (Join-Path $DataDir 'qb-apikey.txt'), (Join-Path $DataDir '*-password.txt') -Force -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path $DataDir '*-apikey.txt'), (Join-Path $DataDir '*-password.txt') -Force -ErrorAction SilentlyContinue
     Write-Host 'Deleted all saved passwords and the API key. Run -Install again to save new ones.'
     return
 }
 
 if ($Install) {
-    # Moving up from ProtonPortSync 1.x: take over its saved qBittorrent login.
-    foreach ($name in 'qb-password.txt', 'qb-apikey.txt') {
-        $old = Join-Path $OldDataDir $name; $new = Join-Path $DataDir $name
-        if ((Test-Path $old) -and -not (Test-Path $new)) {
-            Copy-Item $old $new
-            Write-Host "Copied saved $name from ProtonPortSync."
-        }
-    }
-    # Remove older tasks so two copies never set the port at the same time.
-    foreach ($t in $OldTaskNames) {
-        if (Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue) {
-            Stop-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue
-            Unregister-ScheduledTask -TaskName $t -Confirm:$false
-            Write-Host "Removed the older task '$t' (this one replaces it)."
-        }
-    }
-
     if ($ApiKey -and $NoPrompt) { throw '-ApiKey asks for the key at the console, so it cannot be used with -NoPrompt.' }
     if ($ApiKey) {
         if ($Client -ne 'qBittorrent') { throw '-ApiKey is only for qBittorrent.' }
@@ -868,6 +839,10 @@ if ($Diagnose) {
         Write-Host "`n== Result: provider $($s.Name), VPN up: $(if ($null -eq $s.Up) { 'unknown (no adapter to check)' } else { $s.Up }), port the script would use: $($s.Port) $(if ($s.Detail) { "($($s.Detail))" }) =="
     } else {
         Write-Host "`n== Result: NAT-PMP port is requested only when syncing (run -Once to try it) =="
+    }
+    if (-not $Client) {
+        Write-Host '== No -Client given: add -Client to check the torrent client too. =='
+        return
     }
     Write-Host "== $Client at $ClientUrl, login: $(Get-AuthMode) =="
     try   { Write-Host "== $Client is $(Get-ClientInfo) ==" }
