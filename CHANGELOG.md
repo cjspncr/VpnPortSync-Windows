@@ -38,6 +38,10 @@ Renamed to **VpnPortSync for Windows**; supports more VPNs and more torrent clie
   `-Client` without `-ClientUrl` / `-ClientUser` uses the new client's default address and no user name.
 - `-Install` stops a running copy before re-registering the task, so new settings take effect at once
   (before, the old copy kept running with the old settings until the next logon).
+- Settings window **Theme**: System / Light / Dark, applied instantly and saved in
+  `%LOCALAPPDATA%\VpnPortSync\gui.json`. Dark covers the title bar, scroll bars and the Test
+  output window; System follows Windows' app mode while the window is open.
+- Settings window hides login fields the chosen login doesn't use.
 - Settings window stays responsive: Test and Apply run in the background; task status is read
   through Task Scheduler's COM interface instead of Get-ScheduledTask (WMI) and only every 10 s;
   the log view re-reads `sync.log` only when it changed.

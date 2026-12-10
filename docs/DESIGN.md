@@ -122,6 +122,13 @@ of truth for both the window and the command line.
   Scheduler. Task state comes from the `Schedule.Service` COM object (milliseconds) rather than
   `Get-ScheduledTask` (WMI, a large part of a second per call), checked every 10 s; the log view
   checks `sync.log`'s size and timestamp every 2 s and re-reads it only when they change.
+- **Theme:** Windows Forms has no dark mode, so colors are set per control (light = `Color.Empty`,
+  i.e. normal Windows colors). The title bar uses `DwmSetWindowAttribute` (attribute 20, or 19
+  on older Windows 10) and multi-line text boxes use `SetWindowTheme(..., "DarkMode_Explorer")`
+  for dark scroll bars; that small P/Invoke is compiled only the first time dark is used, so light
+  mode starts no slower. *System* reads `AppsUseLightTheme` under
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize` and re-checks every 10 s.
+  The choice lives in `gui.json`, not in the task, because it isn't a sync setting.
 - **Logic and window are split** at a marker comment, so the logic can be dot-sourced and tested
   without loading Windows Forms.
 
@@ -135,6 +142,7 @@ of truth for both the window and the command line.
 | Task Scheduler: *VpnPortSync* | Logon task |
 | `%LOCALAPPDATA%\Programs\VpnPortSync\` | Installed scripts (window install) |
 | Start Menu: *VpnPortSync* | Opens the settings window |
+| `%LOCALAPPDATA%\VpnPortSync\gui.json` | Settings window theme |
 
 ## Known risks
 

@@ -82,7 +82,9 @@ To change settings later, open **VpnPortSync** from the Start Menu. Nothing chan
 click **Apply**, which is only enabled after you edit something; it then saves the settings and
 restarts the sync right away. Changing the client fills in that client's default address, and the
 login choices change to the ones that client has. The bottom of the window shows the live
-`sync.log`; **Uninstall...** removes everything. If you used ProtonPortSync, the window starts
+`sync.log`; **Uninstall...** removes everything. **Theme** (top right) switches the window between
+**System** (follows Windows' light/dark app mode, also while the window is open), **Light** and
+**Dark**; it applies immediately and is remembered. If you used ProtonPortSync, the window starts
 from its settings and Install replaces it.
 
 > Your Windows account needs to be an administrator. If the admin prompt asks for a *different*

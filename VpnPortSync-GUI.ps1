@@ -285,6 +285,31 @@ function Get-TaskStatus {
     }
 }
 
+# ---- theme preference (window only; not a sync setting)
+$GuiPrefsFile = Join-Path $DataDir 'gui.json'
+$Themes = @('System', 'Light', 'Dark')
+
+function Get-ThemeChoice {
+    try {
+        $t = (Get-Content $GuiPrefsFile -Raw -ErrorAction Stop | ConvertFrom-Json).Theme
+        if ($Themes -contains $t) { return $t }
+    } catch { }
+    return 'System'
+}
+function Save-ThemeChoice([string]$Theme) {
+    New-Item -ItemType Directory -Path $DataDir -Force | Out-Null
+    @{ Theme = $Theme } | ConvertTo-Json | Set-Content $GuiPrefsFile
+}
+# Windows' own "Choose your app mode": AppsUseLightTheme = 0 means dark. Missing (older
+# Windows) means light.
+function Test-SystemDark {
+    try { return ((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -ErrorAction Stop).AppsUseLightTheme -eq 0) }
+    catch { return $false }
+}
+function Test-DarkWanted([string]$Theme) {
+    switch ($Theme) { 'Dark' { $true } 'Light' { $false } default { Test-SystemDark } }
+}
+
 # ================================================================ window
 # Stop here when the file is only being loaded for its functions (tests, other scripts).
 if ($MyInvocation.InvocationName -eq '.') { return }
@@ -335,7 +360,12 @@ function New-Number($Parent, $X, $Y, $Min, $Max, $W = 80) {
 }
 
 # ---- status line
-$lblStatus = Add-Control $form 'Label' 12 10 596 22 ''
+$lblStatus = Add-Control $form 'Label' 12 10 440 22 ''
+$lblTheme = Add-Control $form 'Label' 462 11 48 20 'Theme'
+$lblTheme.TextAlign = 'MiddleRight'
+$cbTheme = Add-Control $form 'ComboBox' 512 8 96 23 $null
+$cbTheme.DropDownStyle = 'DropDownList'
+[void]$cbTheme.Items.AddRange($Themes)
 $lblStatus.Font = New-Object System.Drawing.Font('Segoe UI', 9, [System.Drawing.FontStyle]::Bold)
 
 # ---- VPN
@@ -357,7 +387,8 @@ $tip.SetToolTip($txtGateway, 'NatPmp only: the VPN gateway inside the tunnel. 10
 
 Add-Label $gVpn 12 132 'Adapter name match' | Out-Null
 $txtAdapter = Add-Control $gVpn 'TextBox' 135 132 200 23 $null
-$l = Add-Control $gVpn 'Label' 342 135 245 20 'optional, e.g.  Eddie|AirVPN'
+$lblAdapterHint = Add-Control $gVpn 'Label' 342 135 245 20 'optional, e.g.  Eddie|AirVPN'
+$l = $lblAdapterHint
 $l.ForeColor = [System.Drawing.Color]::DimGray
 $tip.SetToolTip($txtAdapter, 'Only sync while a network adapter whose name or description matches this is connected.')
 
@@ -421,6 +452,97 @@ $txtLog = Add-Control $form 'TextBox' 12 610 596 162 $null
 $txtLog.Multiline = $true; $txtLog.ReadOnly = $true; $txtLog.ScrollBars = 'Vertical'; $txtLog.WordWrap = $false
 $txtLog.Font = New-Object System.Drawing.Font('Consolas', 8.5)
 $txtLog.BackColor = [System.Drawing.Color]::White
+
+# ================================================================ theme
+# Windows Forms has no built-in dark mode, so colors are set control by control. Light uses
+# Color.Empty, which puts each control back on its normal Windows colors.
+$HintLabels = @($lblHelp, $lblAdapterHint, $lblClientHelp, $lblSaved)
+$C = { param($hex) [System.Drawing.ColorTranslator]::FromHtml($hex) }
+$Palette = @{
+    Form = & $C '#202020'; Panel = & $C '#202020'; Text = & $C '#F0F0F0'; Hint = & $C '#A8A8A8'
+    Input = & $C '#2D2D2D'; Log = & $C '#1A1A1A'; Button = & $C '#333333'; Border = & $C '#5A5A5A'
+}
+$script:IsDark = $false
+$script:NativeReady = $null
+
+# Title bar and scroll bars are drawn by Windows itself, so they need two Windows calls.
+# Compiled only the first time dark mode is used, so light mode starts as fast as before.
+function Initialize-Native {
+    if ($null -ne $script:NativeReady) { return $script:NativeReady }
+    try {
+        Add-Type -Namespace VpnPortSync -Name Native -MemberDefinition @'
+[DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+[DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] public static extern int SetWindowTheme(IntPtr hwnd, string app, string idList);
+'@
+        $script:NativeReady = $true
+    } catch { $script:NativeReady = $false }
+    return $script:NativeReady
+}
+
+function Set-NativeTheme($Ctl, [bool]$Dark) {
+    if (-not $Dark -and -not $script:NativeReady) { return }   # nothing dark was ever applied
+    if (-not (Initialize-Native)) { return }
+    $v = [int]$Dark
+    if ($Ctl -is [System.Windows.Forms.Form]) {
+        # 20 = DWMWA_USE_IMMERSIVE_DARK_MODE (Windows 10 20H1+ and 11); 19 on older Windows 10 builds.
+        if ([VpnPortSync.Native]::DwmSetWindowAttribute($Ctl.Handle, 20, [ref]$v, 4) -ne 0) {
+            [void][VpnPortSync.Native]::DwmSetWindowAttribute($Ctl.Handle, 19, [ref]$v, 4)
+        }
+    } else {
+        [void][VpnPortSync.Native]::SetWindowTheme($Ctl.Handle, $(if ($Dark) { 'DarkMode_Explorer' } else { 'Explorer' }), $null)
+    }
+}
+
+function Set-ControlColors($Ctl, [bool]$Dark) {
+    $empty = [System.Drawing.Color]::Empty
+    switch ($Ctl.GetType().Name) {
+        { $_ -in 'TextBox', 'NumericUpDown' } {
+            $Ctl.BackColor = if ($Dark) { if ($Ctl -eq $txtLog -or $Ctl.Multiline) { $Palette.Log } else { $Palette.Input } } elseif ($Ctl -eq $txtLog -or ($Ctl -is [System.Windows.Forms.TextBox] -and $Ctl.Multiline)) { [System.Drawing.Color]::White } else { $empty }
+            $Ctl.ForeColor = if ($Dark) { $Palette.Text } else { $empty }
+            if ($Ctl -is [System.Windows.Forms.TextBox] -and $Ctl.Multiline) { Set-NativeTheme $Ctl $Dark }   # scroll bars
+        }
+        'ComboBox' {
+            # A drop-down list only takes custom colors when it is flat.
+            $Ctl.FlatStyle = if ($Dark) { 'Flat' } else { 'Standard' }
+            $Ctl.BackColor = if ($Dark) { $Palette.Input } else { $empty }
+            $Ctl.ForeColor = if ($Dark) { $Palette.Text } else { $empty }
+        }
+        'Button' {
+            $Ctl.FlatStyle = if ($Dark) { 'Flat' } else { 'Standard' }
+            $Ctl.FlatAppearance.BorderColor = if ($Dark) { $Palette.Border } else { $empty }
+            $Ctl.BackColor = if ($Dark) { $Palette.Button } else { $empty }
+            $Ctl.ForeColor = if ($Dark) { $Palette.Text } else { $empty }
+            $Ctl.UseVisualStyleBackColor = -not $Dark
+        }
+        default {
+            # Form, GroupBox, Label, RadioButton: the background follows the parent.
+            $Ctl.BackColor = if ($Dark) { $Palette.Panel } else { $empty }
+            $Ctl.ForeColor = if ($HintLabels -contains $Ctl) {
+                if ($Dark) { $Palette.Hint } else { [System.Drawing.Color]::DimGray }
+            } elseif ($Dark) { $Palette.Text } else { $empty }
+        }
+    }
+    # A number box and a drop-down color their own inner parts from the colors set above;
+    # walking into those parts would paint them with the wrong color.
+    if ($Ctl -is [System.Windows.Forms.NumericUpDown] -or $Ctl -is [System.Windows.Forms.ComboBox]) { return }
+    foreach ($child in $Ctl.Controls) { Set-ControlColors $child $Dark }
+}
+
+function Set-WindowTheme($Window, [bool]$Dark) {
+    $Window.SuspendLayout()
+    Set-ControlColors $Window $Dark
+    $Window.ResumeLayout()
+    Set-NativeTheme $Window $Dark
+    $Window.Invalidate($true)
+}
+
+# Applies the chosen theme if it changed (or always with -Force).
+function Update-Theme([switch]$Force) {
+    $dark = Test-DarkWanted ([string]$cbTheme.SelectedItem)
+    if (-not $Force -and $dark -eq $script:IsDark) { return }
+    $script:IsDark = $dark
+    Set-WindowTheme $form $dark
+}
 
 # ================================================================ window behaviour
 function Get-Login {
@@ -581,6 +703,7 @@ function Show-Output([string]$Title, [string]$Text) {
     $t.Dock = 'Fill'; $t.Font = New-Object System.Drawing.Font('Consolas', 9); $t.BackColor = [System.Drawing.Color]::White
     $t.Text = $Text -replace "(?<!`r)`n", "`r`n"
     $f.Controls.Add($t)
+    if ($script:IsDark) { Set-WindowTheme $f $true }
     [void]$f.ShowDialog($form)
 }
 
@@ -593,6 +716,13 @@ foreach ($c in @($txtGateway, $txtAdapter, $txtPiactl, $txtUrl, $txtUser, $txtSe
 foreach ($c in @($numStatic, $numInterval, $numDays, $numKB)) { $c.Add_ValueChanged({ Update-Controls }); $c.Add_KeyUp({ Update-Controls }) }
 foreach ($c in @($rbBypass, $rbPass, $rbKey)) { $c.Add_CheckedChanged({ $txtSecret.Text = ''; Update-Controls }) }
 $cbProvider.Add_SelectedIndexChanged({ Update-Controls })
+# Theme changes only how this window looks, so it applies at once and is saved at once;
+# it isn't part of the sync settings and doesn't enable Apply.
+$cbTheme.Add_SelectedIndexChanged({
+    if ($script:Loading) { return }
+    try { Save-ThemeChoice ([string]$cbTheme.SelectedItem) } catch { }
+    Update-Theme
+})
 $cbClient.Add_SelectedIndexChanged({
     if ($script:Loading) { return }
     $new = [string]$cbClient.SelectedItem
@@ -699,13 +829,21 @@ $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 2000
 $timer.Add_Tick({
     $script:Tick++
-    if ($script:Tick % 5 -eq 0) { Update-Status } else { Update-Status -Log }
+    if ($script:Tick % 5 -eq 0) {
+        Update-Status
+        if ([string]$cbTheme.SelectedItem -eq 'System') { Update-Theme }   # follow Windows' app mode
+    } else { Update-Status -Log }
 })
 # Checks whether a background Test / Apply has finished.
 $jobTimer = New-Object System.Windows.Forms.Timer
 $jobTimer.Interval = 150
 $jobTimer.Add_Tick({ Complete-Work })
 
+$script:Loading = $true
+$cbTheme.SelectedItem = Get-ThemeChoice
+$script:Loading = $false
+[void]$form.Handle        # the title-bar call needs the window to exist
+if (Test-DarkWanted ([string]$cbTheme.SelectedItem)) { Update-Theme -Force }
 Import-Settings
 Update-Status
 $timer.Start()
