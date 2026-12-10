@@ -12,7 +12,8 @@ supported client; there's no built-in favorite.
 |---|---|
 | AirVPN, PIA, Proton VPN, TorGuard, Windscribe, and any VPN that supports NAT-PMP | BiglyBT, Deluge, qBittorrent, Transmission, uTorrent / BitTorrent Classic |
 
-Comes with a **settings window** that installs everything, or use the **command line**.
+Comes as one **VpnPortSync.exe** that opens a settings window and installs everything, or use the
+scripts from the **command line**.
 
 ---
 
@@ -76,14 +77,20 @@ apps such as eMule or Soulseek/Nicotine+.
 
 ### Install with the settings window
 
-1. Download the repo (**Code → Download ZIP**) and extract it anywhere, e.g. Downloads.
-2. Double-click **`VpnPortSync.cmd`** and accept the administrator prompt (needed to create the logon task).
+1. Get **`VpnPortSync.exe`** from the **Releases** page (or build it, see [Building the exe](#building-the-exe)).
+   Without the exe: download the repo (**Code → Download ZIP**), extract it, and use **`VpnPortSync.cmd`** instead.
+2. Double-click it and accept the administrator prompt (needed to create the logon task).
 3. Choose your **VPN provider** and **torrent client**. The client's default address fills in, and
    the login choices change to the ones that client has. Click **Test** to see what the script
    finds; Test changes nothing.
-4. Click **Install**. The window copies itself and the scripts to
+4. Click **Install**. The window copies the exe and the scripts to
    `%LOCALAPPDATA%\Programs\VpnPortSync`, adds a **VpnPortSync** Start Menu shortcut, saves your
-   login encrypted, and starts the sync. You can delete the extracted ZIP afterwards.
+   login encrypted, and starts the sync. You can delete the download afterwards.
+
+> **"Windows protected your PC"?** The exe isn't code-signed (signing certificates cost money),
+> so SmartScreen may warn the first time. Click **More info → Run anyway**. The exe only opens
+> the settings window; its source is `launcher/VpnPortSync.cs`, and the scripts it carries are
+> the same files as in this repo.
 
 To change settings later, open **VpnPortSync** from the Start Menu. Nothing changes until you
 click **Apply**, which is only enabled after you edit something; it then saves the settings and
@@ -222,7 +229,8 @@ Connections** or with `Get-NetAdapter` while connected. Examples: `"Eddie|AirVPN
 
 | Command | What it does |
 |---|---|
-| `VpnPortSync.cmd` | Opens the settings window (`VpnPortSync-GUI.ps1`). |
+| `VpnPortSync.exe` | Opens the settings window. Carries the three scripts inside it. |
+| `VpnPortSync.cmd` | Opens the settings window from the extracted scripts (when you don't use the exe). |
 | `Sync-VpnPort.ps1 -Diagnose -Provider ... [-Client ...]` | Shows what the VPN and client report, the port it would use, and the login. Changes nothing. |
 | `Sync-VpnPort.ps1 -Once -Provider ... -Client ...` | Syncs one time and exits. |
 | `Sync-VpnPort.ps1 -Install -Provider ... -Client ...` | Creates/replaces the logon task and starts it. |
@@ -258,8 +266,8 @@ password: type the new one in the window and Apply, or `-ResetCredentials` and i
 
 ## Updating
 
-**Window:** extract the new version and double-click its `VpnPortSync.cmd`. It notices the
-installed scripts are different and offers **Update**, which installs them with your current settings.
+**Window:** run the new `VpnPortSync.exe` (or the new ZIP's `VpnPortSync.cmd`). It notices the
+installed files are different and offers **Update**, which installs them with your current settings.
 
 **Command line:** from the folder with the new files, as **Administrator**:
 ```powershell
@@ -276,6 +284,18 @@ powershell -ExecutionPolicy Bypass -File C:\Scripts\VpnPortSync\Sync-VpnPort.ps1
 powershell -ExecutionPolicy Bypass -File C:\Scripts\VpnPortSync\Sync-VpnPort.ps1 -Uninstall
 ```
 Then delete the script folder and `%LOCALAPPDATA%\VpnPortSync\`.
+
+## Building the exe
+
+`VpnPortSync.exe` is a small launcher (`launcher/VpnPortSync.cs`, .NET Framework 4.x, which is part of
+Windows 10 and 11) with the three scripts embedded. When run it asks for admin rights, writes the
+scripts to `%LOCALAPPDATA%\VpnPortSync\launch\`, and opens the settings window with no console window.
+Rebuild it after changing a script:
+
+- **Windows:** `powershell -ExecutionPolicy Bypass -File .\build-exe.ps1` (uses the C# compiler built into Windows).
+- **Linux/macOS:** `launcher/build.sh` (needs Mono's `mcs`).
+- **GitHub:** every push builds it (Actions → the run → *VpnPortSync.exe* artifact); pushing a tag
+  like `v1.0.0` publishes it as a Release.
 
 ## Recommended: bind the client to the VPN
 

@@ -31,7 +31,10 @@ $DataDir      = Join-Path $env:LOCALAPPDATA 'VpnPortSync'
 $SyncLog      = Join-Path $DataDir 'sync.log'
 $ApiKeyFile   = Join-Path $DataDir 'qbittorrent-apikey.txt'
 $Shortcut     = Join-Path ([Environment]::GetFolderPath('Programs')) 'VpnPortSync.lnk'
-$AppFiles     = @('Sync-VpnPort.ps1', 'Update-VpnPortSync.ps1', 'VpnPortSync-GUI.ps1', 'VpnPortSync.cmd')
+$AppFiles     = @('Sync-VpnPort.ps1', 'Update-VpnPortSync.ps1', 'VpnPortSync-GUI.ps1', 'VpnPortSync.cmd', 'VpnPortSync.exe')
+# Set by VpnPortSync.exe when it opens this window: the exe's own path. The exe keeps its
+# scripts inside itself and writes them to a separate folder, so it isn't next to them.
+$LauncherExe  = $env:VPNPORTSYNC_EXE
 $Providers    = @('Auto', 'NatPmp', 'PIA', 'Proton', 'Static')
 $ProviderHelp = @{
     ''     = 'Choose how your VPN gives you its forwarded port.'
@@ -196,11 +199,18 @@ function Save-Login($s) {
 }
 
 # Copies the app into the install folder (skipped for files already there) and makes the shortcut.
+# Where an app file comes from: the scripts from the window's own folder, the exe from where
+# it was started.
+function Get-SourcePath([string]$SourceDir, [string]$Name) {
+    if ($Name -eq 'VpnPortSync.exe' -and $LauncherExe) { return $LauncherExe }
+    return (Join-Path $SourceDir $Name)
+}
+
 function Install-AppFiles([string]$SourceDir) {
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
     $lines = @()
     foreach ($f in $AppFiles) {
-        $src = Join-Path $SourceDir $f
+        $src = Get-SourcePath $SourceDir $f
         $dst = Join-Path $InstallDir $f
         if (-not (Test-Path $src)) { continue }
         if ([IO.Path]::GetFullPath($src) -ne [IO.Path]::GetFullPath($dst)) {
@@ -214,8 +224,16 @@ function Install-AppFiles([string]$SourceDir) {
     }
     $shell = New-Object -ComObject WScript.Shell
     $lnk = $shell.CreateShortcut($Shortcut)
-    $lnk.TargetPath  = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $lnk.Arguments   = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File `"$(Join-Path $InstallDir 'VpnPortSync-GUI.ps1')`""
+    $exe = Join-Path $InstallDir 'VpnPortSync.exe'
+    if (Test-Path $exe) {
+        # Installed from the exe: the shortcut opens the exe (its icon, no console window).
+        $lnk.TargetPath = $exe
+        $lnk.Arguments  = ''
+        $lnk.IconLocation = "$exe,0"
+    } else {
+        $lnk.TargetPath  = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        $lnk.Arguments   = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File `"$(Join-Path $InstallDir 'VpnPortSync-GUI.ps1')`""
+    }
     $lnk.Description = 'VpnPortSync settings'
     $lnk.WorkingDirectory = $InstallDir
     $lnk.Save()
@@ -252,7 +270,7 @@ function Receive-SyncJob($Job) {
 function Test-NewerFiles([string]$SourceDir) {
     if ([IO.Path]::GetFullPath($SourceDir).TrimEnd('\', '/') -eq [IO.Path]::GetFullPath($InstallDir).TrimEnd('\', '/')) { return $false }
     foreach ($f in $AppFiles) {
-        $src = Join-Path $SourceDir $f; $dst = Join-Path $InstallDir $f
+        $src = Get-SourcePath $SourceDir $f; $dst = Join-Path $InstallDir $f
         if (-not (Test-Path $src)) { continue }
         if (-not (Test-Path $dst)) { return $true }
         if ((Get-FileHash $src).Hash -ne (Get-FileHash $dst).Hash) { return $true }
@@ -327,7 +345,9 @@ $form.ClientSize = New-Object System.Drawing.Size(620, 784)
 $form.FormBorderStyle = 'FixedDialog'
 $form.MaximizeBox = $false
 $form.StartPosition = 'CenterScreen'
-try { $form.Icon = [System.Drawing.Icon]::ExtractAssociatedIcon((Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe')) } catch { }
+# The exe's icon when opened from VpnPortSync.exe, otherwise PowerShell's.
+$iconSource = if ($LauncherExe -and (Test-Path $LauncherExe)) { $LauncherExe } else { Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe' }
+try { $form.Icon = [System.Drawing.Icon]::ExtractAssociatedIcon($iconSource) } catch { }
 $tip = New-Object System.Windows.Forms.ToolTip
 
 function Add-Control($Parent, $Type, $X, $Y, $W, $H, $Text) {

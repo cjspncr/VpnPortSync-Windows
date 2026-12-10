@@ -1,0 +1,31 @@
+name: Release
+
+# Push a tag like v1.0.0 to build VpnPortSync.exe and publish it, with a ZIP of the
+# scripts, as a GitHub Release.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write   # needed to create the release
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build VpnPortSync.exe
+        shell: powershell
+        run: .\build-exe.ps1
+      - name: Package scripts
+        shell: powershell
+        run: |
+          $files = 'Sync-VpnPort.ps1','Update-VpnPortSync.ps1','VpnPortSync-GUI.ps1','VpnPortSync.cmd','VpnPortSync.exe','README.md','LICENSE','CHANGELOG.md'
+          Compress-Archive -Path $files -DestinationPath "VpnPortSync-${{ github.ref_name }}.zip"
+      - name: Create release
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" VpnPortSync.exe "VpnPortSync-${{ github.ref_name }}.zip" `
+            --title "VpnPortSync ${{ github.ref_name }}" --notes "See CHANGELOG.md."

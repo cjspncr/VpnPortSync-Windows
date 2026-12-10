@@ -92,6 +92,45 @@ Task Scheduler, at logon, as the user, hidden; no time limit; `MultipleInstances
 3 restarts 1 min apart. One long-running loop keeps the login session, backoff and NAT-PMP
 port in memory.
 
+## Settings window (`VpnPortSync-GUI.ps1`)
+Windows Forms, so it runs on stock PowerShell 5.1. It holds no settings of its own: it reads them
+back from the logon task's command line, and **Apply** writes them by calling
+`Sync-VpnPort.ps1 -Install -NoPrompt`. The task is therefore the single source of truth for both
+the window and the command line.
+
+- **No preselected VPN or client:** on a fresh install both lists start empty and Install
+  refuses until both are chosen, matching the script, where `-Provider` and `-Client` are required.
+- **Dirty tracking:** a text fingerprint of every control is taken after load/apply; Apply is
+  enabled only when it differs, when nothing is installed yet (Install), when a different version
+  of the files is open (Update), or when the task exists but isn't running (Start).
+- **Login:** the window writes the DPAPI files itself (same format as the script), because
+  `-Install` would otherwise prompt on a console nobody sees. Only the fields the chosen login
+  uses are shown.
+- **Responsiveness:** Test and Apply run `Sync-VpnPort.ps1` in a separate runspace
+  (`Start-SyncJob`), polled by a 150 ms timer, so the window never blocks on the network or Task
+  Scheduler. Task state comes from the `Schedule.Service` COM object (milliseconds) rather than
+  `Get-ScheduledTask` (WMI), checked every 10 s; the log view re-reads `sync.log` only when its
+  size or timestamp changes. The status line is one row; messages are kept short and the label
+  uses `AutoEllipsis`, so long text ends in "..." with the full text on hover instead of wrapping.
+- **Theme:** Windows Forms has no dark mode, so colors are set per control (light = `Color.Empty`,
+  i.e. normal Windows colors). The title bar uses `DwmSetWindowAttribute` (attribute 20, or 19 on
+  older Windows 10) and multi-line text boxes use `SetWindowTheme(..., "DarkMode_Explorer")` for
+  dark scroll bars; that P/Invoke is compiled only the first time dark is used. *System* reads
+  `AppsUseLightTheme` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize` and
+  re-checks every 10 s. The choice lives in `gui.json`, not in the task, because it isn't a sync setting.
+- **Elevation:** relaunches itself with UAC on open (when started from the exe, the exe has
+  already done this). This keeps the same account, and so the same `%LOCALAPPDATA%` and DPAPI key,
+  only when the user is an administrator.
+- **Launcher exe:** `launcher/VpnPortSync.cs` (.NET Framework 4.x, WinExe) embeds the three
+  scripts as resources. It re-launches itself with `runas` if not elevated, writes the scripts to
+  `%LOCALAPPDATA%\VpnPortSync\launch\` (only files that changed), and starts
+  `powershell.exe -File VpnPortSync-GUI.ps1` with `CreateNoWindow`, passing its own path in
+  `VPNPORTSYNC_EXE`. Install copies the exe from that path and points the shortcut at it. The
+  logon task still runs `Sync-VpnPort.ps1` directly; the exe is only for the window. The exe is
+  not committed (it would go stale when a script changes); CI builds it.
+- **Logic and window are split** at a marker comment, so the logic can be loaded and tested
+  without Windows Forms.
+
 ## Files written
 
 | Path | Purpose |
@@ -100,8 +139,9 @@ port in memory.
 | `%LOCALAPPDATA%\VpnPortSync\<client>-password.txt` | DPAPI-encrypted Web UI password per client (optional) |
 | `%LOCALAPPDATA%\VpnPortSync\qbittorrent-apikey.txt` | DPAPI-encrypted qBittorrent API key (optional) |
 | Task Scheduler: *VpnPortSync* | Logon task |
-| `%LOCALAPPDATA%\Programs\VpnPortSync\` | Installed scripts (window install) |
-| Start Menu: *VpnPortSync* | Opens the settings window |
+| Start Menu: *VpnPortSync* | Opens the settings window (the installed exe, if Install ran from it) |
+| `%LOCALAPPDATA%\Programs\VpnPortSync\` | Installed exe and scripts (window install) |
+| `%LOCALAPPDATA%\VpnPortSync\launch\` | Scripts written by `VpnPortSync.exe` when it opens the window |
 | `%LOCALAPPDATA%\VpnPortSync\gui.json` | Settings window theme |
 
 ## Known risks

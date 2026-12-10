@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read   # these checks only read the code
+
 jobs:
   lint:
     runs-on: windows-latest
@@ -39,3 +42,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           powershell -NoProfile -ExecutionPolicy Bypass -File .\Sync-VpnPort.ps1 -Diagnose -Provider Auto
           if ($LASTEXITCODE -ne 0) { exit 1 }
+
+  exe:
+    # Builds VpnPortSync.exe on Windows (the scripts are embedded in it) and keeps it as a
+    # downloadable artifact for every push.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build VpnPortSync.exe
+        shell: powershell
+        run: .\build-exe.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VpnPortSync.exe
+          path: VpnPortSync.exe
