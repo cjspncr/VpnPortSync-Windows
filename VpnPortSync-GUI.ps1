@@ -130,7 +130,12 @@ function Get-SavedLogin([string]$Client) {
 # Same encryption the sync script uses (Windows DPAPI, current user only).
 function Save-SecretText([string]$Path, [string]$Plain) {
     New-Item -ItemType Directory -Path (Split-Path $Path) -Force | Out-Null
-    ConvertTo-SecureString $Plain -AsPlainText -Force | ConvertFrom-SecureString | Set-Content $Path
+    # Build the SecureString one character at a time; the result is the same as
+    # Read-Host -AsSecureString in the sync script, without passing plain text to a cmdlet.
+    $sec = New-Object System.Security.SecureString
+    foreach ($ch in $Plain.ToCharArray()) { $sec.AppendChar($ch) }
+    $sec.MakeReadOnly()
+    $sec | ConvertFrom-SecureString | Set-Content $Path
 }
 
 # Returns a list of problems with the settings; empty = OK.
