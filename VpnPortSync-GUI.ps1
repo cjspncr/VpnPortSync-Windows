@@ -260,12 +260,16 @@ function Test-NewerFiles([string]$SourceDir) {
     return $false
 }
 
+# Short on purpose: the status line is one row, about 55 characters of bold text.
+# NotRunning is also read by the window to offer a Start button.
+$script:NotRunning = $false
 function Get-TaskStatus {
     $t = Get-InstalledTask
-    if (-not $t) { return 'Not installed. Choose your settings and click Install.' }
+    $script:NotRunning = [bool]($t -and [string]$t.State -ne 'Running')
+    if (-not $t) { return 'Not installed: choose settings, then Install.' }
     switch ([string]$t.State) {
-        'Running' { return 'Running. It starts automatically at every logon.' }
-        'Ready'   { return 'Installed but not running right now. Click Apply to restart it.' }
+        'Running' { return 'Running (starts at every logon).' }
+        'Ready'   { return 'Installed but stopped. Click Start (see the log).' }
         default   { return "Installed, state: $($t.State)." }
     }
 }
@@ -352,6 +356,7 @@ $cbTheme = Add-Control $form 'ComboBox' 512 8 96 23 $null
 $cbTheme.DropDownStyle = 'DropDownList'
 [void]$cbTheme.Items.AddRange($Themes)
 $lblStatus.Font = New-Object System.Drawing.Font('Segoe UI', 9, [System.Drawing.FontStyle]::Bold)
+$lblStatus.AutoEllipsis = $true   # never wrap into a half-hidden second line; full text on hover
 
 # ---- VPN
 $gVpn = Add-Control $form 'GroupBox' 12 38 596 200 'VPN'
@@ -599,8 +604,12 @@ function Update-Controls {
     }
 
     $dirty = (Get-Fingerprint) -ne $script:Baseline
-    $btnApply.Text    = if (-not $script:Installed) { 'Install' } elseif ($script:NewFiles -and -not $dirty) { 'Update' } else { 'Apply' }
-    $btnApply.Enabled = $dirty -or $script:NewFiles -or -not $script:Installed
+    $btnApply.Text    = if (-not $script:Installed) { 'Install' }
+                        elseif ($dirty) { 'Apply' }
+                        elseif ($script:NewFiles) { 'Update' }
+                        elseif ($script:NotRunning) { 'Start' }
+                        else { 'Apply' }
+    $btnApply.Enabled = $dirty -or $script:NewFiles -or $script:NotRunning -or -not $script:Installed
     $form.Text = if ($dirty -and $script:Installed) { "$AppName settings  (unsaved changes)" } else { "$AppName settings" }
 }
 
@@ -638,8 +647,10 @@ $script:LogStamp = ''
 function Update-Status([switch]$Log) {
     if (-not $Log) {
         if ($script:Job) { return }    # the status line says "Working..." during Test / Apply
-        $lblStatus.Text = Get-TaskStatus
-        if ($script:NewFiles) { $lblStatus.Text += '  A different version is open: click Update to install it.' }
+        $wasStopped = $script:NotRunning
+        $lblStatus.Text = if ($script:NewFiles) { 'A different version is open: click Update.' } else { Get-TaskStatus }
+        if ($script:NewFiles) { [void](Get-TaskStatus) }          # still refresh the running state
+        if ($wasStopped -ne $script:NotRunning) { Update-Controls }   # Start button appears / goes away
     }
     $item = Get-Item $SyncLog -ErrorAction SilentlyContinue
     if ($item) {
@@ -767,7 +778,7 @@ $btnApply.Add_Click({
         $txtSecret.Text = ''
         Import-Settings
         Update-Status
-        $lblStatus.Text = "Applied at $(Get-Date -Format 'HH:mm:ss'). $(Get-TaskStatus)"
+        $lblStatus.Text = "Applied at $(Get-Date -Format 'HH:mm'). $(Get-TaskStatus)"
     }
 })
 

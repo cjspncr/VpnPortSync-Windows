@@ -97,6 +97,18 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# When the logon task runs this script there's no console, so an error that stops it (for
+# example a missing or invalid setting) is written to sync.log; otherwise the task would
+# just show "not running" with no reason anywhere.
+trap {
+    if (-not ($Install -or $Once -or $Diagnose -or $Uninstall -or $ResetCredentials)) {
+        try {
+            $log = Join-Path $env:LOCALAPPDATA 'VpnPortSync\sync.log'
+            Add-Content -Path $log -Value ('{0:yyyy-MM-dd HH:mm:ss}  Stopped: {1}' -f (Get-Date), $_.Exception.Message)
+        } catch { }
+    }
+    break
+}
 $ScriptVersion = '1.0.0'
 $TaskName      = 'VpnPortSync'
 $DataDir       = Join-Path $env:LOCALAPPDATA 'VpnPortSync'
