@@ -12,6 +12,7 @@ $S = 'C:\Scripts\VpnPortSync\Sync-VpnPort.ps1'
 ```powershell
 powershell -ExecutionPolicy Bypass -File $S -Diagnose                        # Proton app / PIA app
 powershell -ExecutionPolicy Bypass -File $S -Diagnose -Provider NatPmp       # Proton via WireGuard
+powershell -ExecutionPolicy Bypass -File $S -Diagnose -Client Deluge         # another torrent client
 powershell -ExecutionPolicy Bypass -File $S -Diagnose -Provider Static -StaticPort 38472 -AdapterMatch "Eddie|AirVPN"
 ```
 
@@ -34,16 +35,34 @@ powershell -ExecutionPolicy Bypass -File $S -Install -Provider Static -StaticPor
 powershell -ExecutionPolicy Bypass -File $S -Install -Provider Static -StaticPort 25252 -AdapterMatch "Windscribe"
 ```
 
-## Login variations (Admin)
+## Torrent clients and logins (Admin)
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File $S -Install -QbUser admin          # password, asked once
-powershell -ExecutionPolicy Bypass -File $S -Install -ApiKey                # qBittorrent 5.2+ API key
-powershell -ExecutionPolicy Bypass -File $S -Install -QbUrl http://127.0.0.1:9090
-powershell -ExecutionPolicy Bypass -File $S -ResetCredentials               # forget saved login
+# qBittorrent
+powershell -ExecutionPolicy Bypass -File $S -Install -ClientUser admin                  # password, asked once
+powershell -ExecutionPolicy Bypass -File $S -Install -ApiKey                            # 5.2+ API key
+powershell -ExecutionPolicy Bypass -File $S -Install -ClientUrl http://127.0.0.1:9090   # Web UI on another port
+
+# Transmission (remote access on, with or without authentication)
+powershell -ExecutionPolicy Bypass -File $S -Install -Client Transmission
+powershell -ExecutionPolicy Bypass -File $S -Install -Client Transmission -ClientUser me
+
+# BiglyBT with the BiglyBT Web Remote plugin
+powershell -ExecutionPolicy Bypass -File $S -Install -Client BiglyBT
+
+# Deluge with the WebUi plugin (asks for its password; Enter keeps the default 'deluge')
+powershell -ExecutionPolicy Bypass -File $S -Install -Client Deluge
+
+# uTorrent / BitTorrent Classic, Web UI on alternative port 10000
+powershell -ExecutionPolicy Bypass -File $S -Install -Client uTorrent -ClientUrl http://127.0.0.1:10000 -ClientUser admin
+
+# Forget every saved password and the API key
+powershell -ExecutionPolicy Bypass -File $S -ResetCredentials
 ```
 
 ## Updating / moving from ProtonPortSync (Admin)
+
+Or double-click the new `VpnPortSync.cmd` and click **Update**.
 
 From the folder holding the new `Sync-VpnPort.ps1` and `Update-VpnPortSync.ps1`:
 
@@ -51,6 +70,7 @@ From the folder holding the new `Sync-VpnPort.ps1` and `Update-VpnPortSync.ps1`:
 powershell -ExecutionPolicy Bypass -File .\Update-VpnPortSync.ps1                       # keep everything
 powershell -ExecutionPolicy Bypass -File .\Update-VpnPortSync.ps1 -Provider Auto        # also watch PIA
 powershell -ExecutionPolicy Bypass -File .\Update-VpnPortSync.ps1 -StaticPort 41000     # new reserved port
+powershell -ExecutionPolicy Bypass -File .\Update-VpnPortSync.ps1 -Client Transmission  # switch client (default address)
 ```
 
 ## Everyday
@@ -58,6 +78,6 @@ powershell -ExecutionPolicy Bypass -File .\Update-VpnPortSync.ps1 -StaticPort 41
 ```powershell
 powershell -ExecutionPolicy Bypass -File $S -Once                           # sync now, once
 Get-Content "$env:LOCALAPPDATA\VpnPortSync\sync.log" -Tail 20 -Wait          # watch the log
-Get-ScheduledTask -TaskName 'VPN qBittorrent Port Sync' | Select TaskName, State
+Get-ScheduledTask -TaskName 'VpnPortSync' | Select TaskName, State
 powershell -ExecutionPolicy Bypass -File $S -Uninstall
 ```

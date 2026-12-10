@@ -1,15 +1,15 @@
 # Security
 
 ## What this tool stores
-- An optional qBittorrent Web UI password and/or API key in `%LOCALAPPDATA%\VpnPortSync\`,
+- Optional torrent-client Web UI passwords (one file per client) and/or a qBittorrent API key in `%LOCALAPPDATA%\VpnPortSync\`,
   encrypted with Windows DPAPI (readable only by the same Windows account on the same PC).
-- Nothing is sent anywhere except to the qBittorrent Web UI address you configure (default `127.0.0.1`)
+- Nothing is sent anywhere except to the torrent client's Web UI / RPC address you configure (default `127.0.0.1`)
   and, with `-Provider NatPmp`, port-mapping requests to the VPN gateway inside the tunnel (default `10.2.0.1`).
 
 ## Recommendations
-- Bind the qBittorrent Web UI to `127.0.0.1` so it isn't reachable from your network,
+- Limit the client's Web UI / remote access to `127.0.0.1` so it isn't reachable from your network,
   especially if you use **Bypass authentication for clients on localhost**.
-- Bind qBittorrent to your VPN's network interface (Tools → Options → Advanced) so torrent
+- Bind the torrent client to your VPN's network interface so torrent
   traffic can't leave outside the VPN if the tunnel drops.
 - Never paste your password, API key, or the contents of `qb-*.txt` into an issue.
 

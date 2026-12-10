@@ -4,7 +4,7 @@ All notable changes to this project. Versions follow [Semantic Versioning](https
 Versions 1.x were released as [ProtonPortSync for Windows](https://github.com/cjspncr/ProtonPortSync-Windows).
 
 ## [2.0.0] - 2026-12-10
-Renamed to **VpnPortSync for Windows**; supports more than Proton VPN.
+Renamed to **VpnPortSync for Windows**; supports more VPNs and more torrent clients.
 ### Added
 - `-Provider` with five sources for the forwarded port:
   - `Proton`: Proton VPN app log (the 1.x behavior).
@@ -17,15 +17,25 @@ Renamed to **VpnPortSync for Windows**; supports more than Proton VPN.
   dependencies). Loads the settings in use, enables **Apply** only after a change, validates input,
   installs to `%LOCALAPPDATA%\Programs\VpnPortSync` with a Start Menu shortcut, saves the login
   encrypted, has **Test** (runs `-Diagnose` with the window's settings), a live `sync.log` view, and **Uninstall**.
+- `-Client` with five torrent clients, each through its own remote interface:
+  qBittorrent (Web UI API), Transmission (RPC, with the 409 session-id handshake and optional
+  basic auth), BiglyBT (BiglyBT Web Remote plugin, Transmission RPC), Deluge (Web UI JSON API;
+  connects the Web UI to its daemon if needed) and uTorrent / BitTorrent Classic (Web UI API with
+  token). `-ClientUrl` / `-ClientUser` replace `-QbUrl` / `-QbUser`, which remain as aliases.
+- uTorrent safety check: refuses to move the torrent port when the Web UI shares it.
+- Passwords saved per client; `-ResetCredentials` clears all of them.
+- `-NoPrompt` for `-Install` (used by the settings window, which has no console).
 - `-AdapterMatch`: only sync while a matching network adapter is Up (any provider).
 - Log lines are tagged with the provider, e.g. `[PIA] In sync ...`.
 - `-Diagnose` reports per provider (Proton logs, piactl states, NAT-PMP gateway public IP).
 ### Changed
-- Script `Sync-VpnPort.ps1`, updater `Update-VpnPortSync.ps1`, task *VPN qBittorrent Port Sync*,
+- Script `Sync-VpnPort.ps1`, updater `Update-VpnPortSync.ps1`, task *VpnPortSync*,
   data folder `%LOCALAPPDATA%\VpnPortSync`.
-- `-Install` removes the old *Proton qBittorrent Port Sync* task and copies its saved password / API key.
+- `-Install` and `-Uninstall` also remove the older task names (*Proton qBittorrent Port Sync*,
+  and *VPN qBittorrent Port Sync* from pre-release builds); `-Install` copies ProtonPortSync's saved password / API key.
 - The updater migrates a ProtonPortSync 1.x install in one step and keeps every setting,
-  including log limits; options given on its command line override single settings.
+  including log limits; options given on its command line override single settings. Switching
+  `-Client` without `-ClientUrl` / `-ClientUser` uses the new client's default address and no user name.
 - `-Install` stops a running copy before re-registering the task, so new settings take effect at once
   (before, the old copy kept running with the old settings until the next logon).
 - `NatPmp` caps `-IntervalSeconds` at 45 so the 60 s mapping never lapses.

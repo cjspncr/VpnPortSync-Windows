@@ -11,7 +11,7 @@
       1. Stops the running sync.
       2. Copies the scripts to %LOCALAPPDATA%\Programs\VpnPortSync and adds a
          "VpnPortSync" Start Menu shortcut.
-      3. Saves the qBittorrent password or API key, encrypted to your Windows account.
+      3. Saves the torrent client's password (or qBittorrent API key), encrypted to your Windows account.
       4. Runs Sync-VpnPort.ps1 -Install with the window's settings, which (re)creates the
          logon task and starts it.
     Nothing changes until you click Apply.
@@ -25,13 +25,12 @@ $ErrorActionPreference = 'Stop'
 
 # ================================================================ paths and names
 $AppName      = 'VpnPortSync'
-$TaskName     = 'VPN qBittorrent Port Sync'
-$OldTaskName  = 'Proton qBittorrent Port Sync'
+$TaskName     = 'VpnPortSync'
+$OldTaskNames = @('VPN qBittorrent Port Sync', 'Proton qBittorrent Port Sync')   # newer first
 $InstallDir   = Join-Path $env:LOCALAPPDATA 'Programs\VpnPortSync'
 $DataDir      = Join-Path $env:LOCALAPPDATA 'VpnPortSync'
 $OldDataDir   = Join-Path $env:LOCALAPPDATA 'ProtonPortSync'
 $SyncLog      = Join-Path $DataDir 'sync.log'
-$PasswordFile = Join-Path $DataDir 'qb-password.txt'
 $ApiKeyFile   = Join-Path $DataDir 'qb-apikey.txt'
 $Shortcut     = Join-Path ([Environment]::GetFolderPath('Programs')) 'VpnPortSync.lnk'
 $AppFiles     = @('Sync-VpnPort.ps1', 'Update-VpnPortSync.ps1', 'VpnPortSync-GUI.ps1', 'VpnPortSync.cmd')
@@ -43,43 +42,82 @@ $ProviderHelp = @{
     NatPmp = 'A VPN used without its app (e.g. Proton in the WireGuard app, config made with NAT-PMP on).'
     Static = 'A fixed port you reserved on the VPN website (AirVPN, Windscribe, TorGuard...).'
 }
+$Clients      = @('qBittorrent', 'Transmission', 'BiglyBT', 'Deluge', 'uTorrent')
+$ClientUrls   = @{
+    qBittorrent = 'http://127.0.0.1:8080'; Transmission = 'http://127.0.0.1:9091'; BiglyBT = 'http://127.0.0.1:9091'
+    Deluge = 'http://127.0.0.1:8112'; uTorrent = 'http://127.0.0.1:8080'
+}
+$ClientHelp   = @{
+    qBittorrent  = 'Tools > Options > Web UI: turn it on, IP address 127.0.0.1.'
+    Transmission = 'Edit > Preferences > Remote: allow remote access (port 9091).'
+    BiglyBT      = 'Install the "BiglyBT Web Remote" plugin (Tools > Plugins); default port 9091.'
+    Deluge       = 'Preferences > Plugins: enable WebUi (port 8112).'
+    uTorrent     = 'Also BitTorrent Classic. Preferences > Advanced > Web UI: turn it on and set an Alternative listening port.'
+}
+# What each login radio button means for each client. $null = not offered for that client.
+$LoginLabels  = @{
+    qBittorrent  = @{ Bypass = 'Localhost bypass'; Password = 'User + password'; ApiKey = 'API key (5.2+)' }
+    Transmission = @{ Bypass = 'No login';         Password = 'User + password'; ApiKey = $null }
+    BiglyBT      = @{ Bypass = 'No login';         Password = 'User + password'; ApiKey = $null }
+    Deluge       = @{ Bypass = 'Default password'; Password = 'Password';        ApiKey = $null }
+    uTorrent     = @{ Bypass = $null;              Password = 'User + password'; ApiKey = $null }
+}
 $Defaults = @{
     Provider = 'Auto'; StaticPort = 0; NatPmpGateway = '10.2.0.1'; AdapterMatch = ''; PiactlPath = ''
-    QbUrl = 'http://127.0.0.1:8080'; QbUser = ''; IntervalSeconds = 15; MaxLogDays = 7; MaxLogKB = 512
+    Client = 'qBittorrent'; ClientUrl = 'http://127.0.0.1:8080'; ClientUser = ''
+    IntervalSeconds = 15; MaxLogDays = 7; MaxLogKB = 512
 }
 
 # ================================================================ logic (no window code)
+# Same file names Sync-VpnPort.ps1 uses.
+function Get-PasswordFile([string]$Client) {
+    if ($Client -eq 'qBittorrent') { return (Join-Path $DataDir 'qb-password.txt') }
+    return (Join-Path $DataDir "$($Client.ToLower())-password.txt")
+}
+
+# Finds the newest installed task (this one, or an older name).
+function Get-InstalledTask {
+    foreach ($n in @($TaskName) + $OldTaskNames) {
+        $t = Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue
+        if ($t) { return $t }
+    }
+    return $null
+}
+
 # Reads the settings out of an installed task's command line. Returns $null if no task.
-# Falls back to the old ProtonPortSync task, which only ever used Proton.
+# FromOld = an older task that Install will replace.
 function Get-InstalledSettings {
-    $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    $task = Get-InstalledTask
+    if (-not $task) { return $null }
     $s = @{}
     foreach ($k in $Defaults.Keys) { $s[$k] = $Defaults[$k] }
-    if (-not $task) {
-        $task = Get-ScheduledTask -TaskName $OldTaskName -ErrorAction SilentlyContinue
-        if (-not $task) { return $null }
-        $s.Provider = 'Proton'
-        $s.FromOld = $true
-    }
+    $s.FromOld = ($task.TaskName -ne $TaskName)
+    if ($task.TaskName -eq 'Proton qBittorrent Port Sync') { $s.Provider = 'Proton' }
     $a = $task.Actions[0].Arguments
-    if ($a -match '-File\s+"([^"]+)"')          { $s.ScriptPath = $Matches[1] }
-    if ($a -match '-Provider\s+(\w+)')          { $s.Provider = $Matches[1] }
-    if ($a -match '-QbUrl\s+"([^"]+)"')         { $s.QbUrl = $Matches[1] }
-    if ($a -match '-QbUser\s+"([^"]+)"')        { $s.QbUser = $Matches[1] }
-    if ($a -match '-IntervalSeconds\s+(\d+)')   { $s.IntervalSeconds = [int]$Matches[1] }
-    if ($a -match '-MaxLogDays\s+(\d+)')        { $s.MaxLogDays = [int]$Matches[1] }
-    if ($a -match '-MaxLogKB\s+(\d+)')          { $s.MaxLogKB = [int]$Matches[1] }
-    if ($a -match '-StaticPort\s+(\d+)')        { $s.StaticPort = [int]$Matches[1] }
-    if ($a -match '-NatPmpGateway\s+"([^"]+)"') { $s.NatPmpGateway = $Matches[1] }
-    if ($a -match '-AdapterMatch\s+"([^"]+)"')  { $s.AdapterMatch = $Matches[1] }
-    if ($a -match '-PiactlPath\s+"([^"]+)"')    { $s.PiactlPath = $Matches[1] }
+    if ($a -match '-File\s+"([^"]+)"')                 { $s.ScriptPath = $Matches[1] }
+    if ($a -match '-Provider\s+(\w+)')                 { $s.Provider = $Matches[1] }
+    if ($a -match '-Client\s+(\w+)')                   { $s.Client = $Matches[1] }
+    if ($a -match '-(?:Qb|Client)Url\s+"([^"]+)"')     { $s.ClientUrl = $Matches[1] }
+    if ($a -match '-(?:Qb|Client)User\s+"([^"]+)"')    { $s.ClientUser = $Matches[1] }
+    if ($a -match '-IntervalSeconds\s+(\d+)')          { $s.IntervalSeconds = [int]$Matches[1] }
+    if ($a -match '-MaxLogDays\s+(\d+)')               { $s.MaxLogDays = [int]$Matches[1] }
+    if ($a -match '-MaxLogKB\s+(\d+)')                 { $s.MaxLogKB = [int]$Matches[1] }
+    if ($a -match '-StaticPort\s+(\d+)')               { $s.StaticPort = [int]$Matches[1] }
+    if ($a -match '-NatPmpGateway\s+"([^"]+)"')        { $s.NatPmpGateway = $Matches[1] }
+    if ($a -match '-AdapterMatch\s+"([^"]+)"')         { $s.AdapterMatch = $Matches[1] }
+    if ($a -match '-PiactlPath\s+"([^"]+)"')           { $s.PiactlPath = $Matches[1] }
     return $s
 }
 
-# Which login is saved. An API key wins over a password (same order the sync script uses).
-function Get-SavedLogin {
-    $key = (Test-Path $ApiKeyFile) -or (Test-Path (Join-Path $OldDataDir 'qb-apikey.txt'))
-    $pw  = (Test-Path $PasswordFile) -or (Test-Path (Join-Path $OldDataDir 'qb-password.txt'))
+# Which logins are saved for a client. For qBittorrent, an API key wins over a password
+# (same order the sync script uses), and ProtonPortSync's saved files count too.
+function Get-SavedLogin([string]$Client) {
+    $pw = Test-Path (Get-PasswordFile $Client)
+    $key = $false
+    if ($Client -eq 'qBittorrent') {
+        $key = (Test-Path $ApiKeyFile) -or (Test-Path (Join-Path $OldDataDir 'qb-apikey.txt'))
+        $pw  = $pw -or (Test-Path (Join-Path $OldDataDir 'qb-password.txt'))
+    }
     [pscustomobject]@{ ApiKey = [bool]$key; Password = [bool]$pw }
 }
 
@@ -98,19 +136,23 @@ function Test-Settings($s) {
     if ($s.Provider -eq 'NatPmp' -and $s.NatPmpGateway -notmatch '^\d{1,3}(\.\d{1,3}){3}$') {
         $err += 'NAT-PMP gateway must be an IPv4 address like 10.2.0.1.'
     }
-    if ($s.QbUrl -notmatch '^https?://[^/\s]+$') {
-        $err += 'Web UI address must look like http://127.0.0.1:8080 (no path at the end).'
+    if ($s.ClientUrl -notmatch '^https?://[^/\s]+$') {
+        $err += 'Client address must look like http://127.0.0.1:8080 (no path at the end).'
     }
     if ($s.AdapterMatch) {
         try { [void][regex]::new($s.AdapterMatch) } catch { $err += 'Adapter name match is not a valid pattern.' }
     }
-    $saved = Get-SavedLogin
+    $saved = Get-SavedLogin $s.Client
+    if ($s.Client -eq 'uTorrent' -and $s.Login -ne 'Password') { $err += 'uTorrent needs its Web UI user name and password.' }
     if ($s.Login -eq 'Password') {
-        if (-not $s.QbUser) { $err += 'Enter the Web UI user name.' }
-        if (-not $s.Secret -and -not $saved.Password) { $err += 'Enter the Web UI password (none is saved yet).' }
+        if ($s.Client -ne 'Deluge' -and -not $s.ClientUser) { $err += 'Enter the Web UI user name.' }
+        if (-not $s.Secret -and -not $saved.Password) { $err += 'Enter the password (none is saved yet).' }
     }
     if ($s.Login -eq 'ApiKey' -and -not $s.Secret -and -not $saved.ApiKey) {
         $err += 'Paste the qBittorrent API key (none is saved yet).'
+    }
+    if ($s.Client -eq 'uTorrent' -and $s.ClientUrl -match ':(\d+)$' -and [int]$Matches[1] -eq [int]$s.StaticPort -and $s.Provider -eq 'Static') {
+        $err += 'uTorrent''s Web UI port can''t be the same as the torrent port. Set an Alternative listening port in uTorrent.'
     }
     return , $err
 }
@@ -118,10 +160,10 @@ function Test-Settings($s) {
 # Turns the window's settings into the parameters for Sync-VpnPort.ps1.
 function Get-SyncParameters($s) {
     $p = @{
-        Provider = $s.Provider; QbUrl = $s.QbUrl; IntervalSeconds = [int]$s.IntervalSeconds
+        Provider = $s.Provider; Client = $s.Client; ClientUrl = $s.ClientUrl; IntervalSeconds = [int]$s.IntervalSeconds
         MaxLogDays = [int]$s.MaxLogDays; MaxLogKB = [int]$s.MaxLogKB
     }
-    if ($s.Login -eq 'Password')                       { $p.QbUser = $s.QbUser }
+    if ($s.Login -eq 'Password' -and $s.Client -ne 'Deluge') { $p.ClientUser = $s.ClientUser }
     if ($s.Provider -eq 'Static')                      { $p.StaticPort = [int]$s.StaticPort }
     if ($s.NatPmpGateway -and $s.NatPmpGateway -ne '10.2.0.1') { $p.NatPmpGateway = $s.NatPmpGateway }
     if ($s.AdapterMatch)                               { $p.AdapterMatch = $s.AdapterMatch }
@@ -129,16 +171,22 @@ function Get-SyncParameters($s) {
     return $p
 }
 
-# Saves the login the user picked. Removing the API key file is what switches the sync
-# script away from API-key login, because a saved key always wins.
+# Saves the login the user picked, for the chosen client.
 function Save-Login($s) {
+    $pwFile = Get-PasswordFile $s.Client
+    $oldKeys = @($ApiKeyFile, (Join-Path $OldDataDir 'qb-apikey.txt'))
     switch ($s.Login) {
         'ApiKey'   { if ($s.Secret) { Save-SecretText $ApiKeyFile $s.Secret } }
         'Password' {
-            if ($s.Secret) { Save-SecretText $PasswordFile $s.Secret }
-            Remove-Item $ApiKeyFile, (Join-Path $OldDataDir 'qb-apikey.txt') -Force -ErrorAction SilentlyContinue
+            if ($s.Secret) { Save-SecretText $pwFile $s.Secret }
+            # A saved qBittorrent API key always wins, so it has to go to switch to a password.
+            if ($s.Client -eq 'qBittorrent') { Remove-Item $oldKeys -Force -ErrorAction SilentlyContinue }
         }
-        'Bypass'   { Remove-Item $ApiKeyFile, (Join-Path $OldDataDir 'qb-apikey.txt') -Force -ErrorAction SilentlyContinue }
+        'Bypass' {
+            if ($s.Client -eq 'qBittorrent') { Remove-Item $oldKeys -Force -ErrorAction SilentlyContinue }
+            # Deluge's "Default password" means: no saved password.
+            if ($s.Client -eq 'Deluge') { Remove-Item $pwFile -Force -ErrorAction SilentlyContinue }
+        }
     }
 }
 
@@ -188,13 +236,9 @@ function Test-NewerFiles([string]$SourceDir) {
 }
 
 function Get-TaskStatus {
-    $t = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
-    if (-not $t) {
-        if (Get-ScheduledTask -TaskName $OldTaskName -ErrorAction SilentlyContinue) {
-            return 'Not installed yet. The old ProtonPortSync task is running; Install replaces it.'
-        }
-        return 'Not installed. Choose your settings and click Install.'
-    }
+    $t = Get-InstalledTask
+    if (-not $t) { return 'Not installed. Choose your settings and click Install.' }
+    if ($t.TaskName -ne $TaskName) { return "Not installed yet. An older task ('$($t.TaskName)') is running; Install replaces it." }
     switch ([string]$t.State) {
         'Running' { return 'Running. It starts automatically at every logon.' }
         'Ready'   { return 'Installed but not running right now. Click Apply to restart it.' }
@@ -226,7 +270,7 @@ $form = New-Object System.Windows.Forms.Form
 $form.Text = "$AppName settings"
 $form.Font = New-Object System.Drawing.Font('Segoe UI', 9)
 $form.AutoScaleMode = 'Font'
-$form.ClientSize = New-Object System.Drawing.Size(620, 750)
+$form.ClientSize = New-Object System.Drawing.Size(620, 784)
 $form.FormBorderStyle = 'FixedDialog'
 $form.MaximizeBox = $false
 $form.StartPosition = 'CenterScreen'
@@ -283,27 +327,35 @@ $txtPiactl = Add-Control $gVpn 'TextBox' 135 166 400 23 $null
 $btnBrowse = Add-Control $gVpn 'Button' 541 165 42 25 '...'
 $tip.SetToolTip($txtPiactl, 'PIA only. Leave blank if PIA is in C:\Program Files\Private Internet Access.')
 
-# ---- qBittorrent
-$gQb = Add-Control $form 'GroupBox' 12 246 596 160 'qBittorrent Web UI'
-Add-Label $gQb 12 26 'Address' | Out-Null
-$txtUrl = Add-Control $gQb 'TextBox' 135 26 250 23 $null
+# ---- torrent client
+$gQb = Add-Control $form 'GroupBox' 12 246 596 194 'Torrent client'
+Add-Label $gQb 12 26 'Client' | Out-Null
+$cbClient = Add-Control $gQb 'ComboBox' 135 26 120 23 $null
+$cbClient.DropDownStyle = 'DropDownList'
+[void]$cbClient.Items.AddRange($Clients)
+$lblClientHelp = Add-Control $gQb 'Label' 265 22 320 36 ''
+$lblClientHelp.ForeColor = [System.Drawing.Color]::DimGray
 
-Add-Label $gQb 12 60 'Login' | Out-Null
-$rbBypass = Add-Control $gQb 'RadioButton' 135 60 130 23 'Localhost bypass'
-$rbPass   = Add-Control $gQb 'RadioButton' 270 60 140 23 'User + password'
-$rbKey    = Add-Control $gQb 'RadioButton' 415 60 160 23 'API key (5.2+)'
+Add-Label $gQb 12 60 'Web UI address' | Out-Null
+$txtUrl = Add-Control $gQb 'TextBox' 135 60 250 23 $null
+$tip.SetToolTip($txtUrl, 'The client''s Web UI / remote-control address: http://127.0.0.1:<port>, no path.')
 
-Add-Label $gQb 12 94 'User name' | Out-Null
-$txtUser = Add-Control $gQb 'TextBox' 135 94 160 23 $null
+Add-Label $gQb 12 94 'Login' | Out-Null
+$rbBypass = Add-Control $gQb 'RadioButton' 135 94 130 23 'Localhost bypass'
+$rbPass   = Add-Control $gQb 'RadioButton' 270 94 140 23 'User + password'
+$rbKey    = Add-Control $gQb 'RadioButton' 415 94 160 23 'API key (5.2+)'
 
-$lblSecret = Add-Label $gQb 12 128 'Password'
-$txtSecret = Add-Control $gQb 'TextBox' 135 128 250 23 $null
+Add-Label $gQb 12 128 'User name' | Out-Null
+$txtUser = Add-Control $gQb 'TextBox' 135 128 160 23 $null
+
+$lblSecret = Add-Label $gQb 12 162 'Password'
+$txtSecret = Add-Control $gQb 'TextBox' 135 162 250 23 $null
 $txtSecret.UseSystemPasswordChar = $true
-$lblSaved = Add-Control $gQb 'Label' 392 131 195 20 ''
+$lblSaved = Add-Control $gQb 'Label' 392 165 195 20 ''
 $lblSaved.ForeColor = [System.Drawing.Color]::DimGray
 
 # ---- options
-$gOpt = Add-Control $form 'GroupBox' 12 414 596 92 'Options'
+$gOpt = Add-Control $form 'GroupBox' 12 448 596 92 'Options'
 Add-Label $gOpt 12 26 'Check every' | Out-Null
 $numInterval = New-Number $gOpt 135 26 5 3600 70
 $lblSeconds = Add-Control $gOpt 'Label' 212 29 370 20 'seconds'
@@ -314,19 +366,19 @@ $numKB = New-Number $gOpt 275 60 0 102400 80
 Add-Control $gOpt 'Label' 362 63 220 20 'KB   (0 = no limit)' | Out-Null
 
 # ---- buttons
-$btnTest   = Add-Control $form 'Button' 12  516 110 30 'Test'
-$btnApply  = Add-Control $form 'Button' 128 516 110 30 'Apply'
-$btnLog    = Add-Control $form 'Button' 244 516 110 30 'Open log'
-$btnRemove = Add-Control $form 'Button' 360 516 110 30 'Uninstall...'
-$btnClose  = Add-Control $form 'Button' 498 516 110 30 'Close'
+$btnTest   = Add-Control $form 'Button' 12  550 110 30 'Test'
+$btnApply  = Add-Control $form 'Button' 128 550 110 30 'Apply'
+$btnLog    = Add-Control $form 'Button' 244 550 110 30 'Open log'
+$btnRemove = Add-Control $form 'Button' 360 550 110 30 'Uninstall...'
+$btnClose  = Add-Control $form 'Button' 498 550 110 30 'Close'
 $tip.SetToolTip($btnTest, 'Shows what the script sees with these settings. Changes nothing. Uses the saved login.')
 $tip.SetToolTip($btnApply, 'Saves these settings and restarts the sync.')
 $form.AcceptButton = $btnApply
 $form.CancelButton = $btnClose
 
 # ---- live log
-Add-Control $form 'Label' 12 556 300 20 'Live log (sync.log)' | Out-Null
-$txtLog = Add-Control $form 'TextBox' 12 576 596 162 $null
+Add-Control $form 'Label' 12 590 300 20 'Live log (sync.log)' | Out-Null
+$txtLog = Add-Control $form 'TextBox' 12 610 596 162 $null
 $txtLog.Multiline = $true; $txtLog.ReadOnly = $true; $txtLog.ScrollBars = 'Vertical'; $txtLog.WordWrap = $false
 $txtLog.Font = New-Object System.Drawing.Font('Consolas', 8.5)
 $txtLog.BackColor = [System.Drawing.Color]::White
@@ -342,7 +394,8 @@ function Get-FormSettings {
     @{
         Provider = [string]$cbProvider.SelectedItem; StaticPort = [int]$numStatic.Value
         NatPmpGateway = $txtGateway.Text.Trim(); AdapterMatch = $txtAdapter.Text.Trim(); PiactlPath = $txtPiactl.Text.Trim()
-        QbUrl = $txtUrl.Text.Trim().TrimEnd('/'); QbUser = $txtUser.Text.Trim(); Login = (Get-Login); Secret = $txtSecret.Text
+        Client = [string]$cbClient.SelectedItem; ClientUrl = $txtUrl.Text.Trim().TrimEnd('/'); ClientUser = $txtUser.Text.Trim()
+        Login = (Get-Login); Secret = $txtSecret.Text
         IntervalSeconds = [int]$numInterval.Value; MaxLogDays = [int]$numDays.Value; MaxLogKB = [int]$numKB.Value
     }
 }
@@ -357,6 +410,7 @@ $script:Loading = $false
 $script:Baseline = ''
 $script:Installed = $false
 $script:NewFiles = $false
+$script:LastClient = ''
 
 function Update-Controls {
     if ($script:Loading) { return }
@@ -368,14 +422,25 @@ function Update-Controls {
     $btnBrowse.Enabled  = $txtPiactl.Enabled
     $lblSeconds.Text    = if ($p -eq 'NatPmp' -and $numInterval.Value -gt 45) { 'seconds   (NatPmp checks every 45 s at most)' } else { 'seconds' }
 
+    # Login buttons: relabel for the client, hide the ones it doesn't have, and move the
+    # selection if it landed on a hidden one.
+    $c = [string]$cbClient.SelectedItem
+    $lblClientHelp.Text = $ClientHelp[$c]
+    $labels = $LoginLabels[$c]
+    foreach ($pair in @(@($rbBypass, 'Bypass'), @($rbPass, 'Password'), @($rbKey, 'ApiKey'))) {
+        $rb = $pair[0]; $text = $labels[$pair[1]]
+        $rb.Visible = [bool]$text
+        if ($text) { $rb.Text = $text } elseif ($rb.Checked) { $rbPass.Checked = $true }
+    }
+
     $login = Get-Login
-    $saved = Get-SavedLogin
-    $txtUser.Enabled   = ($login -eq 'Password')
+    $saved = Get-SavedLogin $c
+    $txtUser.Enabled   = ($login -eq 'Password' -and $c -ne 'Deluge')
     $txtSecret.Enabled = ($login -ne 'Bypass')
     switch ($login) {
         'Password' { $lblSecret.Text = 'Password'; $lblSaved.Text = if ($saved.Password) { 'saved; leave blank to keep it' } else { 'none saved yet' } }
         'ApiKey'   { $lblSecret.Text = 'API key';  $lblSaved.Text = if ($saved.ApiKey)   { 'saved; leave blank to keep it' } else { 'none saved yet' } }
-        default    { $lblSecret.Text = 'Password'; $lblSaved.Text = '' }
+        default    { $lblSecret.Text = 'Password'; $lblSaved.Text = if ($c -eq 'Deluge') { 'uses ''deluge''' } else { '' } }
     }
 
     $dirty = (Get-Fingerprint) -ne $script:Baseline
@@ -395,16 +460,19 @@ function Import-Settings {
     $txtGateway.Text   = $s.NatPmpGateway
     $txtAdapter.Text   = $s.AdapterMatch
     $txtPiactl.Text    = $s.PiactlPath
-    $txtUrl.Text       = $s.QbUrl
-    $txtUser.Text      = $s.QbUser
+    $cbClient.SelectedItem = if ($Clients -contains $s.Client) { $s.Client } else { 'qBittorrent' }
+    $script:LastClient = [string]$cbClient.SelectedItem
+    $txtUrl.Text       = $s.ClientUrl
+    $txtUser.Text      = $s.ClientUser
     $txtSecret.Text    = ''
     $numInterval.Value = [Math]::Max(5, [Math]::Min(3600, [int]$s.IntervalSeconds))
     $numDays.Value     = [Math]::Min(365, [int]$s.MaxLogDays)
     $numKB.Value       = [Math]::Min(102400, [int]$s.MaxLogKB)
-    $saved = Get-SavedLogin
-    if ($saved.ApiKey) { $rbKey.Checked = $true }
-    elseif ($s.QbUser) { $rbPass.Checked = $true }
-    else               { $rbBypass.Checked = $true }
+    $saved = Get-SavedLogin $s.Client
+    if ($s.Client -eq 'qBittorrent' -and $saved.ApiKey)            { $rbKey.Checked = $true }
+    elseif ($s.ClientUser -or $s.Client -eq 'uTorrent')            { $rbPass.Checked = $true }
+    elseif ($s.Client -eq 'Deluge' -and $saved.Password)           { $rbPass.Checked = $true }
+    else                                                           { $rbBypass.Checked = $true }
     $script:Loading = $false
     # Before the first install there is nothing to compare against, so Install stays enabled.
     $script:Baseline = if ($script:Installed) { Get-Fingerprint } else { '' }
@@ -449,6 +517,16 @@ foreach ($c in @($txtGateway, $txtAdapter, $txtPiactl, $txtUrl, $txtUser, $txtSe
 foreach ($c in @($numStatic, $numInterval, $numDays, $numKB)) { $c.Add_ValueChanged({ Update-Controls }); $c.Add_KeyUp({ Update-Controls }) }
 foreach ($c in @($rbBypass, $rbPass, $rbKey)) { $c.Add_CheckedChanged({ $txtSecret.Text = ''; Update-Controls }) }
 $cbProvider.Add_SelectedIndexChanged({ Update-Controls })
+$cbClient.Add_SelectedIndexChanged({
+    if ($script:Loading) { return }
+    $new = [string]$cbClient.SelectedItem
+    # Swap the address only if it is still the previous client's default, so a custom
+    # address the user typed is kept.
+    if ($script:LastClient -and $txtUrl.Text.Trim().TrimEnd('/') -eq $ClientUrls[$script:LastClient]) { $txtUrl.Text = $ClientUrls[$new] }
+    $script:LastClient = $new
+    $txtSecret.Text = ''
+    Update-Controls
+})
 
 $btnBrowse.Add_Click({
     $d = New-Object System.Windows.Forms.OpenFileDialog
@@ -487,6 +565,7 @@ $btnApply.Add_Click({
         Save-Login $s
         $p = Get-SyncParameters $s
         $p.Install = $true
+        $p.NoPrompt = $true    # this window has no console to answer a prompt
         $log += Invoke-SyncScript (Join-Path $InstallDir 'Sync-VpnPort.ps1') $p
         $txtSecret.Text = ''
         Import-Settings
@@ -511,8 +590,10 @@ $btnRemove.Add_Click({
         "Remove the logon task, the Start Menu shortcut and the installed files?`r`n`r`nYes = also delete the saved login and the log`r`nNo = keep the saved login and the log",
         "Uninstall $AppName", 'YesNoCancel', 'Question')
     if ($a -eq 'Cancel') { return }
-    Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
-    Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
+    foreach ($t in @($TaskName) + $OldTaskNames) {
+        Stop-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue
+        Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue
+    }
     Remove-Item $Shortcut -Force -ErrorAction SilentlyContinue
     Remove-Item $InstallDir -Recurse -Force -ErrorAction SilentlyContinue
     if ($a -eq 'Yes') { Remove-Item $DataDir -Recurse -Force -ErrorAction SilentlyContinue }

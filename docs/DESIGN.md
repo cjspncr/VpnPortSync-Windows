@@ -1,12 +1,13 @@
 # Design
 
 VpnPortSync for Windows is one PowerShell script (`Sync-VpnPort.ps1`) plus an updater
-(`Update-VpnPortSync.ps1`). It grew out of ProtonPortSync 1.2.0: the qBittorrent side is
-unchanged, and the Proton-only port lookup became one of several **providers**.
+(`Update-VpnPortSync.ps1`), plus a settings window. It grew out of ProtonPortSync 1.2.0: the
+Proton-only port lookup became one of several **VPN providers**, and the qBittorrent code became
+one of several **client modules**.
 
 ## Goals
 
-1. qBittorrent's listening port always equals the VPN's forwarded port, with no user action.
+1. The torrent client's listening port always equals the VPN's forwarded port, with no user action.
 2. Never apply a port that isn't current.
 3. Nothing to install beyond what ships with Windows 10/11.
 4. No plain-text secrets; no hammering the Web UI with bad logins.
@@ -42,23 +43,49 @@ UDP to `<gateway>:5351`, big-endian. Each cycle sends a UDP mapping request then
 internal port 1, suggested external = last port we got (0 the first time), lifetime 60 s.
 This matches Proton's manual-setup guide (`natpmpc -a 1 0 udp 60`, then `tcp`). Asking for
 the previous port on renewal keeps the same port across cycles. The interval is capped at 45 s
-so the mapping never lapses. The VPN is asked before the qBittorrent login-backoff check,
+so the mapping never lapses. The VPN is asked before the client login-backoff check,
 so renewals continue even while logins are backing off.
 
 `-Diagnose` sends only opcode 0 (public address), which creates no mapping.
 
 ### Static
-The port can't change, but qBittorrent's can (UPnP, random port, profile reset). With
+The port can't change, but the client's can (UPnP, random port, profile reset). With
 `-AdapterMatch`, the port is only enforced while the VPN adapter is Up.
 
-## Applying the port
-`setPreferences` changes the port in the running qBittorrent instantly, together with
-`upnp=false` and `random_port=false`. Editing `qBittorrent.ini` would need a restart.
+## Torrent clients
+Each client module exposes `Get-<Client>Port`, `Set-<Client>Port` and `Get-<Client>Info`; a
+dispatcher calls the one named by `-Client`. All of them change the port in the **running**
+client through its own remote interface, because editing a client's config file would need a
+restart and race with the client's own writes. Login failures are thrown as `AUTH: ...` so the
+shared backoff applies; anything else is treated as "not reachable" and retried next cycle.
 
-## Authentication
-API key (Bearer header, qBittorrent 5.2+) > user + password (session kept, re-login on 401/403,
-one retry) > localhost bypass. Secrets are DPAPI-encrypted (`ConvertFrom-SecureString`).
-All requests send a `Referer` matching `-QbUrl` for qBittorrent's CSRF check.
+| Client | Interface | Read | Write | Login |
+|---|---|---|---|---|
+| qBittorrent | `/api/v2/app/preferences` | `listen_port` | `setPreferences` `listen_port`, `upnp=false`, `random_port=false` | API key (Bearer) > user + password (cookie, re-login once on 401/403) > localhost bypass; `Referer` header for its CSRF check |
+| Transmission | POST `/transmission/rpc` | `session-get` `peer-port` | `session-set` `peer-port`, `peer-port-random-on-start=false`, `port-forwarding-enabled=false` | optional HTTP basic auth; HTTP 409 returns `X-Transmission-Session-Id`, which is stored and the call retried |
+| BiglyBT | same as Transmission (BiglyBT Web Remote plugin) | same | `peer-port` sets BiglyBT's TCP and UDP ports; unknown keys are ignored | same |
+| Deluge | POST `/json` (JSON-RPC v1) | `core.get_config_value listen_ports` | `core.set_config` `listen_ports=[p,p]`, `random_port`, `upnp`, `natpmp` = false | `auth.login` (cookie; default password `deluge`); `web.connected` / `web.get_hosts` / `web.connect` if the Web UI isn't attached to a daemon; re-login once on error code 1 |
+| uTorrent | GET `/gui/?token=...` | `action=getsettings` `bind_port` | `action=setsetting&s=bind_port&v=p` | HTTP basic auth + token from `/gui/token.html` tied to the `GUID` cookie; new token once on HTTP 400 |
+
+The old `-QbUrl` / `-QbUser` names are kept as parameter aliases, so tasks written by
+ProtonPortSync and early 2.0 builds still run.
+
+**uTorrent guard.** uTorrent's Web UI listens on the torrent port unless an "alternative
+listening port" is set. If the Web UI port in `-ClientUrl` equals the current `bind_port`, the
+script refuses to change it, because doing so would move the Web UI and cut the script off.
+
+**Turning off UPnP / random port** is done where the interface allows it. uTorrent's boolean
+setting format through `setsetting` isn't documented consistently, so for uTorrent the script only
+sets `bind_port` and `-Diagnose` reports the UPnP / NAT-PMP / random-port values for the user to fix.
+
+Responses are read through `Get-ResponseText` because PowerShell 7 returns bytes, not a string,
+when a server omits `Content-Type`.
+
+## Secrets
+DPAPI-encrypted (`ConvertFrom-SecureString`), one file per client: `qb-password.txt` (the 1.x name,
+so upgrades find it), `transmission-password.txt`, `biglybt-password.txt`, `deluge-password.txt`,
+`utorrent-password.txt`, plus `qb-apikey.txt`. `-Install -NoPrompt` never asks at the console; the
+settings window uses it and writes the files itself.
 
 ## Login backoff
 Auth failures: wait 60 s, then 120, 240, 480, capped at 600 s; reset on success.
@@ -69,11 +96,13 @@ Task Scheduler, at logon, as the user, hidden; no time limit; `MultipleInstances
 3 restarts 1 min apart. One long-running loop keeps the login session, backoff and NAT-PMP
 port in memory.
 
-## Migration from ProtonPortSync 1.x
+## Migration
 `-Install` copies `qb-password.txt` / `qb-apikey.txt` from `%LOCALAPPDATA%\ProtonPortSync` if the
 new folder has none (DPAPI files stay valid for the same user on the same PC) and unregisters the
-*Proton qBittorrent Port Sync* task. The updater reads the old task's arguments, sets
-`-Provider Proton`, and installs `Sync-VpnPort.ps1` in the old script's folder.
+older tasks (*Proton qBittorrent Port Sync* from 1.x, *VPN qBittorrent Port Sync* from 2.0
+pre-release builds). The updater and the window read whichever task exists, newest name first;
+from 1.x they set `-Provider Proton -Client qBittorrent`. Switching `-Client` in the updater drops
+the old address and user name unless new ones are given.
 
 ## Settings window (`VpnPortSync-GUI.ps1`)
 Windows Forms, so it runs on stock PowerShell 5.1. It holds no settings of its own: it reads them
@@ -96,9 +125,9 @@ of truth for both the window and the command line.
 | Path | Purpose |
 |---|---|
 | `%LOCALAPPDATA%\VpnPortSync\sync.log` | Activity log |
-| `%LOCALAPPDATA%\VpnPortSync\qb-password.txt` | DPAPI-encrypted Web UI password (optional) |
+| `%LOCALAPPDATA%\VpnPortSync\<client>-password.txt` | DPAPI-encrypted Web UI password per client (optional; qBittorrent's is `qb-password.txt`) |
 | `%LOCALAPPDATA%\VpnPortSync\qb-apikey.txt` | DPAPI-encrypted API key (optional) |
-| Task Scheduler: *VPN qBittorrent Port Sync* | Logon task |
+| Task Scheduler: *VpnPortSync* | Logon task |
 | `%LOCALAPPDATA%\Programs\VpnPortSync\` | Installed scripts (window install) |
 | Start Menu: *VpnPortSync* | Opens the settings window |
 
@@ -111,3 +140,5 @@ of truth for both the window and the command line.
 | NAT-PMP used alongside a VPN app | Documented; app users should pick `Proton`/`PIA`/`Auto` |
 | Windscribe ephemeral port replaced after 7 days | Documented; re-run `-Install -StaticPort` |
 | Wrong credentials → Web UI ban | Exponential backoff, capped at 10 min |
+| A client changes its remote API | Each module is small and isolated; Test / `-Diagnose` shows the client's answer |
+| uTorrent Web UI shares the torrent port | Guard refuses the change and explains the fix |
