@@ -1,0 +1,41 @@
+name: PowerShell checks
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Parse check (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          $failed = $false
+          Get-ChildItem -Filter *.ps1 -Recurse | ForEach-Object {
+            $errs = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$errs) | Out-Null
+            if ($errs) { $failed = $true; $errs | ForEach-Object { Write-Host "::error file=$($_.Extent.File),line=$($_.Extent.StartLineNumber)::$($_.Message)" } }
+            else { Write-Host "OK  $($_.Name)" }
+          }
+          if ($failed) { exit 1 }
+
+      - name: PSScriptAnalyzer (errors only)
+        shell: pwsh
+        run: |
+          Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
+          $results = Invoke-ScriptAnalyzer -Path . -Recurse -Severity Error
+          $results | Format-Table -AutoSize
+          if ($results) { exit 1 }
+
+      - name: Help and diagnose smoke test
+        shell: powershell
+        run: |
+          Get-Help .\Sync-VpnPort.ps1 | Out-Null
+          # No VPN or qBittorrent on the runner: -Diagnose should still finish without throwing.
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\Sync-VpnPort.ps1 -Diagnose
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\Sync-VpnPort.ps1 -Diagnose -Provider Static -StaticPort 40000
+          if ($LASTEXITCODE -ne 0) { exit 1 }
