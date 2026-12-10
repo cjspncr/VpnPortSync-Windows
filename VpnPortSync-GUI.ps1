@@ -59,7 +59,7 @@ $LoginLabels  = @{
     qBittorrent  = @{ Bypass = 'Localhost bypass'; Password = 'User + password'; ApiKey = 'API key (5.2+)' }
     Transmission = @{ Bypass = 'No login';         Password = 'User + password'; ApiKey = $null }
     BiglyBT      = @{ Bypass = 'No login';         Password = 'User + password'; ApiKey = $null }
-    Deluge       = @{ Bypass = 'Default password'; Password = 'Password';        ApiKey = $null }
+    Deluge       = @{ Bypass = 'Default (deluge)'; Password = 'Password';        ApiKey = $null }
     uTorrent     = @{ Bypass = $null;              Password = 'User + password'; ApiKey = $null }
 }
 $Defaults = @{
@@ -384,7 +384,7 @@ $rbBypass = Add-Control $gQb 'RadioButton' 135 94 130 23 'Localhost bypass'
 $rbPass   = Add-Control $gQb 'RadioButton' 270 94 140 23 'User + password'
 $rbKey    = Add-Control $gQb 'RadioButton' 415 94 160 23 'API key (5.2+)'
 
-Add-Label $gQb 12 128 'User name' | Out-Null
+$lblUser = Add-Label $gQb 12 128 'User name'
 $txtUser = Add-Control $gQb 'TextBox' 135 128 160 23 $null
 
 $lblSecret = Add-Label $gQb 12 162 'Password'
@@ -474,12 +474,19 @@ function Update-Controls {
 
     $login = Get-Login
     $saved = Get-SavedLogin $c
-    $txtUser.Enabled   = ($login -eq 'Password' -and $c -ne 'Deluge')
-    $txtSecret.Enabled = ($login -ne 'Bypass')
+    # Show only the rows this login uses: User name for user + password (Deluge has none),
+    # the secret row for a password or API key. When User name is hidden, the secret row
+    # moves up into its place so there's no gap.
+    $showUser   = ($login -eq 'Password' -and $c -ne 'Deluge')
+    $showSecret = ($login -ne 'Bypass')
+    $lblUser.Visible = $showUser; $txtUser.Visible = $showUser
+    $lblSecret.Visible = $showSecret; $txtSecret.Visible = $showSecret; $lblSaved.Visible = $showSecret
+    $y = if ($showUser) { 162 } else { 128 }
+    $lblSecret.Top = $y + 3; $txtSecret.Top = $y; $lblSaved.Top = $y + 3
     switch ($login) {
         'Password' { $lblSecret.Text = 'Password'; $lblSaved.Text = if ($saved.Password) { 'saved; leave blank to keep it' } else { 'none saved yet' } }
         'ApiKey'   { $lblSecret.Text = 'API key';  $lblSaved.Text = if ($saved.ApiKey)   { 'saved; leave blank to keep it' } else { 'none saved yet' } }
-        default    { $lblSecret.Text = 'Password'; $lblSaved.Text = if ($c -eq 'Deluge') { 'uses ''deluge''' } else { '' } }
+        default    { $lblSecret.Text = 'Password'; $lblSaved.Text = '' }
     }
 
     $dirty = (Get-Fingerprint) -ne $script:Baseline
